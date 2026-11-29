@@ -29,7 +29,11 @@ Settings › Race start: **3, 2, 1, GO** (default), **start lights** (five red l
 
 ## Finding the lanes automatically
 
-In camera mode, **Find lanes automatically** learns the empty track, then asks you to drive each car past once. It follows the moving car, fits a line through its path and puts a box across that path near the middle of the picture (`LaneFinder` in `lanes.js`, tested by `test/finder.test.js`). Frame the camera so the lanes run across the picture; boxes can still be drawn by hand. The preview grows to most of the screen while you set boxes up.
+In camera mode, **Find lanes automatically** looks for the steel rails in the picture: four long bright parallel lines, two either side of each lane's slot. It places a box across each lane on the START/FINISH checks, instantly (`TrackFinder` in `lanes.js`, tested by `test/trackfinder.test.js`). Lane 1 is the top (or left) one; **Swap lanes** swaps them.
+
+If it can't see the rails clearly, or you press **Find by driving past**, it learns the empty track and asks you to drive each car past once. It follows the moving car, fits a line through its path and puts a box across it (`LaneFinder`, tested by `test/finder.test.js`).
+
+Boxes can always be drawn by hand. The preview grows to most of the screen while you set boxes up.
 
 ## Lap alerts
 
@@ -85,4 +89,5 @@ node test/blips.test.js /tmp/laps.f32 48000
 node test/cues.test.js /tmp/laps.f32 48000
 node test/lanes.test.js
 node test/finder.test.js
+node test/trackfinder.test.js
 ```

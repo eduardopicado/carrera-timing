@@ -223,6 +223,8 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
       <button class="btn" id="draw-1" aria-pressed="false" disabled>Draw lane 1 box</button>
       <button class="btn" id="draw-2" aria-pressed="false" disabled>Draw lane 2 box</button>
       <button class="btn" id="find-lanes" aria-pressed="false" disabled>Find lanes automatically</button>
+      <button class="btn" id="drive-past" disabled>Find by driving past</button>
+      <button class="btn" id="swap-lanes" disabled>Swap lanes</button>
     </div>
     <div class="cam-frame" id="cam-frame">
       <div class="cam-tip" id="cam-tip" hidden></div>
@@ -728,7 +730,8 @@ async function startCamera() {
   cam.wctx = cam.work.getContext('2d', { willReadFrequently: true });
   $('cam-on').textContent = 'Camera on';
   $('cam-on').disabled = true;
-  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = false;
+  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = $('drive-past').disabled = false;
+  $('swap-lanes').disabled = !(cfg.boxes[0] && cfg.boxes[1]);
   cam.watchers.forEach((w) => w.reset());
   applyCamOptions();
   scheduleFrame();
@@ -744,7 +747,7 @@ function stopCamera() {
   $('overlay').hidden = true; $('cam-empty').hidden = false;
   fitFrame();
   $('cam-on').textContent = 'Turn on camera'; $('cam-on').disabled = false;
-  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = true;
+  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = $('drive-past').disabled = $('swap-lanes').disabled = true;
   cam.finding = null; cam.drawing = null; updateCamUI();
 }
 
@@ -842,8 +845,8 @@ function updateCamUI() {
   $('cam-frame').classList.toggle('drawing', cam.drawing != null);
   $('draw-1').setAttribute('aria-pressed', String(cam.drawing === 0));
   $('draw-2').setAttribute('aria-pressed', String(cam.drawing === 1));
-  $('find-lanes').setAttribute('aria-pressed', String(!!cam.finding));
-  $('find-lanes').textContent = cam.finding ? 'Stop finding lanes' : 'Find lanes automatically';
+  $('drive-past').textContent = cam.finding ? 'Stop finding lanes' : 'Find by driving past';
+  if (cam.stream) $('swap-lanes').disabled = !(cfg.boxes[0] && cfg.boxes[1]);
   $('cam-done').hidden = !big;
   $('cam-tip').hidden = !big;
   if (cam.drawing != null) $('cam-tip').textContent = `Drag across lane ${cam.drawing + 1}, just past the start line.`;
@@ -859,11 +862,32 @@ const FIND_TIPS = {
   waiting: (n) => `Now drive the lane ${n} car past the camera.`,
   tracking: 'Following the car…',
 };
+// First look for the steel rails in the picture (instant); if that isn't
+// confident, ask to drive each car past instead.
+function findLanes() {
+  if (!cam.stream || !cam.work || !cam.work.width) return;
+  cam.drawing = null;
+  const W = cam.work.width, H = cam.work.height;
+  const r = TrackFinder.find(cam.wctx.getImageData(0, 0, W, H).data, W, H, 4);
+  if (!r) { startFinding(); $('cam-hint').textContent = "Couldn't see the rails clearly, so let's find the lanes by driving past."; return; }
+  r.lanes.forEach((b, i) => { cfg.boxes[i] = b; cam.watchers[i].reset(); });
+  store.save();
+  cam.finding = null;
+  updateCamUI();
+  $('cam-hint').textContent = `Found both lanes from the rails${r.line ? ', on the START/FINISH line' : ''}. Lane 1 is the ${Math.abs(r.angle) < 45 ? 'top' : 'left'} one: tap Swap lanes if yours is the other. If a box looks off, redraw it or find by driving past.`;
+}
 function startFinding() {
   if (!cam.stream) return;
   cam.drawing = null;
   cam.finding = { lane: 0, finder: new LaneFinder(), state: '' };
   updateCamUI();
+}
+function swapLanes() {
+  cfg.boxes = [cfg.boxes[1], cfg.boxes[0]];
+  store.save();
+  cam.watchers.forEach((w) => w.reset());
+  $('cam-hint').textContent = 'Lanes swapped.';
+  drawOverlay();
 }
 function stopFinding(msg) {
   cam.finding = null;
@@ -1020,7 +1044,9 @@ $('cam-on').addEventListener('click', async () => {
 });
 $('draw-1').addEventListener('click', () => setDrawing(0));
 $('draw-2').addEventListener('click', () => setDrawing(1));
-$('find-lanes').addEventListener('click', () => (cam.finding ? stopFinding('Stopped finding lanes.') : startFinding()));
+$('find-lanes').addEventListener('click', findLanes);
+$('drive-past').addEventListener('click', () => (cam.finding ? stopFinding('Stopped finding lanes.') : startFinding()));
+$('swap-lanes').addEventListener('click', swapLanes);
 $('cam-done').addEventListener('click', () => { if (cam.finding) stopFinding('Stopped finding lanes.'); else if (cam.drawing != null) setDrawing(cam.drawing); });
 
 /* ---------- settings ---------- */

@@ -200,4 +200,111 @@ class LaneFinder {
   _out() { return { state: this.state, box: this.box, trail: this.trail }; }
 }
 
-if (typeof module !== 'undefined' && module.exports) { module.exports = LaneWatcher; module.exports.LaneWatcher = LaneWatcher; module.exports.LaneFinder = LaneFinder; }
+/*
+ * TrackFinder: finds both lanes in a single picture of the track, no driving
+ * needed. Each lane's slot has a steel rail either side: four long, bright,
+ * parallel lines on black plastic. For each candidate angle it adds up
+ * brightness along lines at that angle; when the angle matches, the rails
+ * stand out as four sharp bright peaks in two pairs with the same spacing.
+ * The busy START/FINISH pattern in the strip between the lanes then gives
+ * the position along the track. Returns null when it isn't confident.
+ *
+ * TrackFinder.find(px, w, h, stride) -> { lanes: [box, box], angle, line } where
+ * each box is { x, y, w, h } from 0 to 1, lane 1 first (the top or left one).
+ */
+const TrackFinder = {
+  find(px, w, h, stride) {
+    stride = stride || 4;
+    const g = new Float32Array(w * h);
+    for (let i = 0, j = 0; i < w * h; i++, j += stride) g[i] = 0.299 * px[j] + 0.587 * px[j + 1] + 0.114 * px[j + 2];
+    let best = null;
+    const tryAngle = (deg) => {
+      const r = TrackFinder._rails(g, w, h, deg * Math.PI / 180);
+      if (r && (!best || r.score > best.score)) best = Object.assign(r, { deg });
+    };
+    for (const base of [0, 90]) for (let a = -24; a <= 24; a += 2) tryAngle(base + a);
+    if (!best) return null;
+    for (let a = -1.5; a <= 1.5; a += 0.5) if (a) tryAngle(best.deg + a);
+    return TrackFinder._boxes(g, w, h, best);
+  },
+
+  // Brightness profile across the lanes at angle th, and the best set of four rails in it.
+  _rails(g, w, h, th) {
+    const c = Math.cos(th), s = Math.sin(th);
+    const corners = [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => -x * s + y * c);
+    const s0 = Math.floor(Math.min(...corners)), n = Math.ceil(Math.max(...corners)) - s0 + 1;
+    const sum = new Float32Array(n), cnt = new Float32Array(n);
+    for (let y = 0; y < h; y += 1) for (let x = 0; x < w; x += 1) {
+      const k = Math.round(-x * s + y * c) - s0;
+      sum[k] += g[y * w + x]; cnt[k]++;
+    }
+    const maxCnt = Math.max(...cnt), P = new Float32Array(n);
+    for (let k = 0; k < n; k++) P[k] = cnt[k] > maxCnt * 0.35 ? sum[k] / cnt[k] : NaN;
+    const R = new Float32Array(n), K = 3;
+    for (let k = K; k < n - K; k++) {
+      const v = P[k] - (P[k - K] + P[k + K]) / 2;
+      R[k] = isNaN(v) ? 0 : v;
+    }
+    const absR = Array.from(R).filter((v) => v).map(Math.abs).sort((a, b) => a - b);
+    const noise = absR.length ? absR[absR.length >> 1] : 1;
+    const peaks = [];
+    for (let k = 2; k < n - 2; k++) if (R[k] > 0 && R[k] >= R[k - 1] && R[k] >= R[k + 1] && R[k] >= R[k - 2] && R[k] >= R[k + 2]) peaks.push(k);
+    peaks.sort((a, b) => R[b] - R[a]);
+    const top = peaks.slice(0, 10).sort((a, b) => a - b);
+    const span = n, minStrength = Math.max(6, noise * 4);
+    let best = null;
+    for (let i = 0; i < top.length; i++) for (let j = i + 1; j < top.length; j++)
+      for (let k = j + 1; k < top.length; k++) for (let l = k + 1; l < top.length; l++) {
+        const [a, b, cc, d] = [top[i], top[j], top[k], top[l]];
+        const g1 = b - a, g2 = d - cc, gm = cc - b, gmax = Math.max(g1, g2);
+        if (g1 < 4 || g2 < 4 || gmax > span * 0.15) continue;
+        if (Math.abs(g1 - g2) > 0.35 * gmax) continue;
+        if (gm < 2 * gmax || gm > 10 * gmax) continue;
+        const str = [a, b, cc, d].map((q) => R[q]);
+        if (Math.min(...str) < minStrength) continue;
+        // the slot between each pair of rails is darker than the rails
+        const dark1 = Math.min(P[a], P[b]) - P[Math.round((a + b) / 2)];
+        const dark2 = Math.min(P[cc], P[d]) - P[Math.round((cc + d) / 2)];
+        if (!(dark1 > 8 && dark2 > 8)) continue;
+        const score = (str[0] + str[1] + str[2] + str[3]) * (1 - Math.abs(g1 - g2) / gmax);
+        if (!best || score > best.score) best = { score, rails: [a + s0, b + s0, cc + s0, d + s0], th };
+      }
+    return best;
+  },
+
+  _boxes(g, w, h, r) {
+    const th = r.th, c = Math.cos(th), s = Math.sin(th);
+    const [a, b, cc, d] = r.rails, gap = ((b - a) + (d - cc)) / 2;
+    // Where the START/FINISH pattern is: most edges along the strip between the lanes.
+    const lo = b + 0.25 * (cc - b), hi = cc - 0.25 * (cc - b);
+    const ts = [[0, 0], [w, 0], [0, h], [w, h]].map(([x, y]) => x * c + y * s);
+    const t0 = Math.floor(Math.min(...ts)), nt = Math.ceil(Math.max(...ts)) - t0 + 1;
+    const E = new Float32Array(nt), N = new Float32Array(nt);
+    for (let y = 0; y < h - 1; y++) for (let x = 0; x < w - 1; x++) {
+      const sv = -x * s + y * c;
+      if (sv < lo || sv > hi) continue;
+      const p = y * w + x, k = Math.round(x * c + y * s) - t0;
+      E[k] += Math.abs(g[p + 1] - g[p]) + Math.abs(g[p + w] - g[p]); N[k]++;
+    }
+    const win = Math.max(3, Math.round(nt * 0.03)), sm = new Float32Array(nt);
+    for (let k = 0; k < nt; k++) { let e = 0, m = 0; for (let q = Math.max(0, k - win); q <= Math.min(nt - 1, k + win); q++) { e += E[q]; m += N[q]; } sm[k] = m > 5 ? e / m : 0; }
+    const vals = Array.from(sm).filter((v) => v > 0).sort((x, y) => x - y);
+    const med = vals.length ? vals[vals.length >> 1] : 0;
+    let kBest = -1, vBest = 0;
+    for (let k = 0; k < nt; k++) if (sm[k] > vBest) { vBest = sm[k]; kBest = k; }
+    const tLine = kBest >= 0 && vBest > med * 1.8 ? kBest + t0 : (w / 2) * c + (h / 2) * s;   // else the middle of the picture
+    const half = 1.8 * gap;
+    const horizontal = Math.abs(c) >= Math.abs(s);
+    const lanes = [(a + b) / 2, (cc + d) / 2].map((sl) => {
+      const cx = tLine * c - sl * s, cy = tLine * s + sl * c;
+      const along = 0.05 * (horizontal ? w : h);
+      const bw = horizontal ? along : 2 * half, bh = horizontal ? 2 * half : along;
+      const box = { x: (cx - bw / 2) / w, y: (cy - bh / 2) / h, w: bw / w, h: bh / h };
+      box.x = Math.max(0, Math.min(1 - box.w, box.x)); box.y = Math.max(0, Math.min(1 - box.h, box.y));
+      return { box, cx: cx / w, cy: cy / h };
+    }).sort((p, q) => (horizontal ? p.cy - q.cy : p.cx - q.cx));
+    return { lanes: lanes.map((l) => l.box), angle: r.deg, line: vBest > med * 1.8, score: r.score };
+  },
+};
+
+if (typeof module !== 'undefined' && module.exports) { module.exports = LaneWatcher; module.exports.TrackFinder = TrackFinder; module.exports.LaneWatcher = LaneWatcher; module.exports.LaneFinder = LaneFinder; }
