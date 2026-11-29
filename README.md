@@ -35,6 +35,15 @@ If it can't see the rails clearly, or you press **Find by driving past**, it lea
 
 Boxes can always be drawn by hand. The preview grows to most of the screen while you set boxes up.
 
+## Second screen
+
+Time on one device and show the laps big on another: the iPhone over the track, say, and the iPad beside it. Each device still works fully on its own.
+
+- On the timing device: **Second screen › Send laps to another screen** shows a code like `K7P-X2Q`.
+- On the other device: **Second screen**, enter the code, **Show laps from another device**. It hides its own timing controls and shows the board, with its own lap sounds, flash and countdown. **Stop** makes it a timer again.
+
+The timing device sends the whole board (lap times, running clocks, race state) whenever it changes, through a free public MQTT relay (HiveMQ's, with EMQX's as a fallback), retained so a screen that connects late catches up at once. Only lap data and the code are sent. Both devices need internet.
+
 ## Lap alerts
 
 So you can tell how a lap went without looking away from the track, each lap gets a sound and a full-screen flash:
