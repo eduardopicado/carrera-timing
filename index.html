@@ -75,7 +75,7 @@ button { cursor: pointer; }
 .board { display: grid; gap: 16px; grid-template-columns: 1fr; }
 .board.two { grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); }
 .lane { background: var(--panel); border-radius: 14px; overflow: hidden; display: grid; min-width: 0; transition: box-shadow .25s; container-type: inline-size; }
-.lane-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; background: var(--panel-2); border-top: 4px solid var(--lane-color, var(--lane1)); }
+.lane-head { min-height: 46px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; background: var(--panel-2); border-top: 4px solid var(--lane-color, var(--lane1)); }
 .lane-name { font: 700 18px/1 var(--display); text-transform: uppercase; letter-spacing: .08em; }
 .lap-count { font: 600 18px/1 var(--display); letter-spacing: .04em; color: var(--muted); font-variant-numeric: tabular-nums; }
 .lap-count b { color: var(--text); font-weight: 700; }
@@ -100,7 +100,7 @@ button { cursor: pointer; }
 .laps .d { font-size: 13px; color: var(--muted); }
 .laps .empty { display: block; color: var(--muted); border: 0; padding-top: 10px; }
 @container (min-width: 700px) {
-  .lane-head { padding: 14px 22px; }
+  .lane-head { padding: 14px 22px; min-height: 58px; }
   .lane-name, .lap-count { font-size: 24px; }
   .lane-body { grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); column-gap: 28px; align-items: start; padding: 18px 22px 22px; }
   .running { font-size: clamp(64px, min(19cqi, 30vh), 260px); }
@@ -123,6 +123,8 @@ button { cursor: pointer; }
 .cam-frame canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
 .cam-empty { aspect-ratio: 4 / 3; display: grid; place-items: center; text-align: center; padding: 20px; color: var(--muted); }
 .cam-tools { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.cam-done { position: absolute; top: 10px; right: 10px; z-index: 2; border: 0; border-radius: 10px; padding: 10px 16px; font: 700 16px/1 var(--display); letter-spacing: .08em; text-transform: uppercase; background: var(--text); color: var(--asphalt); }
+.cam-tip { position: absolute; left: 10px; top: 10px; right: 96px; z-index: 2; pointer-events: none; font: 600 clamp(15px, 2.2vw, 20px)/1.25 var(--body); color: #fff; text-shadow: 0 1px 3px #000, 0 0 12px #000; }
 .hint { color: var(--muted); font-size: 14px; margin: 0; }
 
 /* Meter */
@@ -139,7 +141,7 @@ button { cursor: pointer; }
 .btn[aria-pressed="true"] { background: var(--text); color: var(--asphalt); border-color: var(--text); }
 .btn:disabled { opacity: .45; cursor: default; }
 .controls {
-  position: fixed; left: 0; right: 0; bottom: 0; z-index: 5;
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 40;
   background: color-mix(in srgb, var(--asphalt) 88%, transparent);
   backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
   border-top: 1px solid var(--line);
@@ -186,6 +188,20 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 .lap-flash.slower { --flash: var(--t-slow); }
 .lap-flash.first { --flash: var(--text); }
 @keyframes lap-flash { 0% { opacity: 0; } 10% { opacity: 1; } 55% { opacity: 1; } 100% { opacity: 0; } }
+/* Race start: 3-2-1-GO or start lights, over everything but the Stop button */
+.countdown {
+  position: fixed; inset: 0; z-index: 35; pointer-events: none;
+  display: grid; place-content: center; justify-items: center; gap: 3vh; text-align: center;
+  background: color-mix(in srgb, var(--asphalt) 88%, transparent); color: var(--text);
+  padding: env(safe-area-inset-top, 0px) max(16px, env(safe-area-inset-right, 0px)) calc(96px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.countdown b { font: 700 clamp(140px, 42vw, 420px)/.85 var(--display); font-variant-numeric: tabular-nums; }
+.countdown.go { background: var(--t-pb); color: var(--asphalt); }
+.countdown span { font: 700 clamp(20px, 4vw, 40px)/1 var(--display); letter-spacing: .12em; text-transform: uppercase; }
+.lights { display: flex; gap: clamp(10px, 3vw, 28px); }
+.lights i { width: clamp(44px, 13vw, 120px); aspect-ratio: 1; border-radius: 50%; background: #2a2d31; border: 4px solid #111; box-shadow: inset 0 -6px 0 #0006; }
+.lights i.on { background: radial-gradient(circle at 40% 35%, #ff8a80, var(--kerb) 55%, #8e1a14); box-shadow: 0 0 28px var(--kerb); }
+.chip.jump { background: var(--t-slow); color: var(--asphalt); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
 </head>
@@ -206,8 +222,13 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
       <button class="btn" id="cam-on">Turn on camera</button>
       <button class="btn" id="draw-1" aria-pressed="false" disabled>Draw lane 1 box</button>
       <button class="btn" id="draw-2" aria-pressed="false" disabled>Draw lane 2 box</button>
+      <button class="btn" id="find-lanes" aria-pressed="false" disabled>Find lanes automatically</button>
+      <button class="btn" id="drive-past" disabled>Find by driving past</button>
+      <button class="btn" id="swap-lanes" disabled>Swap lanes</button>
     </div>
     <div class="cam-frame" id="cam-frame">
+      <div class="cam-tip" id="cam-tip" hidden></div>
+      <button class="cam-done" id="cam-done" type="button" hidden>Done</button>
       <div class="cam-empty" id="cam-empty">Prop the phone above the start line, pointing down at both lanes, then turn on the camera.</div>
       <video id="video" playsinline muted hidden></video>
       <canvas id="overlay" hidden></canvas>
@@ -235,6 +256,15 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
           <option value="20">20 laps</option>
           <option value="30">30 laps</option>
         </select>
+      </div>
+      <div class="field">
+        <span class="label">Race start</span>
+        <select id="start-mode">
+          <option value="count">3, 2, 1, GO</option>
+          <option value="lights">Start lights (random wait)</option>
+          <option value="now">Straight away</option>
+        </select>
+        <p>Gives you time to pick up the controller. A car that crosses its line before GO gets a jump start warning, and that crossing doesn't count.</p>
       </div>
       <div class="field" data-for="mic">
         <label for="rise">Mic trigger <output id="rise-out">12 dB</output></label>
@@ -290,6 +320,8 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
   <p class="foot">Mic mode times one car from the sound of it passing the phone. Camera mode times two cars from boxes drawn over each lane. Building magnet sensors? See the <a href="wiring.html">sensor wiring</a> draft.</p>
 </div>
 
+<div class="countdown" id="countdown" hidden aria-live="assertive"><div class="lights" id="lights" hidden><i></i><i></i><i></i><i></i><i></i></div><b id="count-num"></b><span id="count-note"></span></div>
+
 <div class="lap-flash" id="lap-flash" hidden aria-hidden="true"><span id="flash-label"></span><b id="flash-time"></b><small id="flash-note"></small></div>
 
 <div class="controls">
@@ -307,7 +339,7 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 const $ = (id) => document.getElementById(id);
 
 /* ---------- settings ---------- */
-const DEFAULTS = { mode: 'mic', rise: 12, camThr: 18, minLap: 1.2, race: 0, speak: false, awake: true, boxes: [null, null], cues: 'all', flashMode: 'all' };
+const DEFAULTS = { startMode: 'count', mode: 'mic', rise: 12, camThr: 18, minLap: 1.2, race: 0, speak: false, awake: true, boxes: [null, null], cues: 'all', flashMode: 'all' };
 const store = {
   load() { try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('pitwall') || '{}')); } catch (e) { return Object.assign({}, DEFAULTS); } },
   save() { try { localStorage.setItem('pitwall', JSON.stringify(cfg)); } catch (e) { /* private mode */ } },
@@ -320,7 +352,9 @@ const S = {
   source: null,            // 'mic' | 'cam' | 'file' while laps on the board came from there
   lanes: [],
 };
-function newLane(i) { return { i, passes: [], laps: [], finishedAt: null }; }
+function newLane(i) { return { i, passes: [], laps: [], finishedAt: null, jump: false }; }
+// Race time runs from GO when there was a start signal, otherwise from the first crossing.
+const laneTotal = (lane) => lane.finishedAt - (S.goTime != null ? S.goTime : lane.passes[0]);
 function resetLanes() { S.lanes = [newLane(0), newLane(1)]; }
 resetLanes();
 
@@ -339,6 +373,7 @@ function recompute(lane) {
 function onPass(i, t, amend) {
   const lane = S.lanes[i];
   if (!lane) return;
+  if (S.phase === 'countdown') { if (!amend) jumpStart(lane); return; }
   if (lane.finishedAt != null && !amend) return;
   const prevOverall = bestOverall();
   const lapsBefore = lane.laps.length;
@@ -368,7 +403,7 @@ function render() {
   board.className = 'board' + (n === 2 ? ' two' : '');
   const overall = bestOverall();
   const finishers = S.lanes.slice(0, n).filter((l) => l.finishedAt != null)
-    .sort((a, b) => (a.finishedAt - a.passes[0]) - (b.finishedAt - b.passes[0]));
+    .sort((a, b) => laneTotal(a) - laneTotal(b));
   let html = '';
   for (let i = 0; i < n; i++) {
     const lane = S.lanes[i];
@@ -381,7 +416,7 @@ function render() {
     let status = '';
     if (lane.finishedAt != null) {
       const pos = finishers.indexOf(lane) + 1;
-      const total = lane.finishedAt - lane.passes[0];
+      const total = laneTotal(lane);
       status = `<div class="finish">${n === 2 ? (pos === 1 ? '1st · ' : '2nd · ') : 'Finished · '}${fmt(total)} s total</div>`;
     }
     let rows = '';
@@ -395,7 +430,7 @@ function render() {
     }
     if (!rows) rows = `<li class="empty">${lane.passes.length ? 'Lap 1 is running.' : (S.running ? 'Waiting for the car to cross the line.' : 'No laps yet.')}</li>`;
     html += `<article class="lane" id="lane-${i}" style="--lane-color: var(--lane${i + 1})">
-      <div class="lane-head"><span class="lane-name">${laneName(i)}</span><span class="lap-count">${count}</span></div>
+      <div class="lane-head"><span class="lane-name">${laneName(i)}${lane.jump ? '<span class="chip jump">Jump start</span>' : ''}</span><span class="lap-count">${count}</span></div>
       <div class="lane-body">
         <div class="lane-main">
           <div class="running idle" id="run-${i}">0.00</div>
@@ -433,7 +468,7 @@ function tick() {
     const lane = S.lanes[i];
     const lastPass = lane.passes[lane.passes.length - 1];
     let v = 0, live = false;
-    if (lane.finishedAt != null) v = lane.finishedAt - lane.passes[0];
+    if (lane.finishedAt != null) v = laneTotal(lane);
     else if (S.running && lastPass != null && S.source !== 'file') { v = Math.max(0, now() - lastPass); live = true; }
     else if (lane.laps.length) v = lane.laps[lane.laps.length - 1];
     el.innerHTML = fmtRun(v) + (lane.finishedAt != null ? '<small>total</small>' : '');
@@ -487,6 +522,61 @@ function showLapFlash(lane, kind, lap, prev, prevOverall) {
   el.hidden = true; void el.offsetWidth; el.hidden = false;   // restart the animation
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { el.hidden = true; }, 700);
+}
+
+/* ---------- race start: 3-2-1-GO or start lights ---------- */
+function tone(freq, dur, vol = 0.6) {
+  try {
+    const ctx = ensureAudioCtx(), t0 = ctx.currentTime + 0.01;
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.value = freq;
+    g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(vol, t0 + 0.005);
+    g.gain.setValueAtTime(vol, t0 + dur - 0.03); g.gain.linearRampToValueAtTime(0, t0 + dur);
+    o.connect(g).connect(ctx.destination); o.start(t0); o.stop(t0 + dur + 0.02);
+  } catch (e) { /* no audio */ }
+}
+let countTimers = [];
+function showCount(num, note, go) {
+  const el = $('countdown');
+  el.hidden = false; el.classList.toggle('go', !!go);
+  $('count-num').textContent = num; $('count-note').textContent = note || '';
+}
+// Runs the start sequence; calls go() at the start signal. Tones stay under 2 kHz,
+// below what the mic detector listens to.
+function runCountdown(go) {
+  const at = (ms, fn) => countTimers.push(setTimeout(fn, ms));
+  const lights = cfg.startMode === 'lights';
+  $('lights').hidden = !lights;
+  const bulbs = [...$('lights').children];
+  bulbs.forEach((b) => b.classList.remove('on'));
+  if (lights) {
+    showCount('', 'Get ready');
+    bulbs.forEach((b, k) => at(800 + k * 1000, () => { b.classList.add('on'); tone(660, 0.15); }));
+    const hold = 4800 + 500 + Math.random() * 2500;       // all five on, then a random wait
+    at(hold, () => { bulbs.forEach((b) => b.classList.remove('on')); $('lights').hidden = true; showCount('GO', '', true); tone(1320, 0.45); go(); });
+    at(hold + 900, () => { $('countdown').hidden = true; });
+  } else {
+    [3, 2, 1].forEach((n, k) => at(k * 1000, () => { showCount(String(n), 'Get ready'); tone(880, 0.15); }));
+    at(3000, () => { showCount('GO', '', true); tone(1320, 0.45); go(); });
+    at(3800, () => { $('countdown').hidden = true; });
+  }
+}
+function cancelCountdown() {
+  countTimers.forEach(clearTimeout); countTimers = [];
+  $('countdown').hidden = true;
+}
+function jumpStart(lane) {
+  if (lane.jump) return;
+  lane.jump = true;
+  render();
+  const el = $('lap-flash');
+  $('flash-label').textContent = (cfg.mode === 'cam' ? 'Lane ' + (lane.i + 1) + ' · ' : '') + 'Jump start';
+  $('flash-time').textContent = '!';
+  $('flash-note').textContent = 'Crossed the line before GO. That crossing doesn\'t count.';
+  el.className = 'lap-flash slower';
+  el.hidden = true; void el.offsetWidth; el.hidden = false;
+  clearTimeout(flashTimer); flashTimer = setTimeout(() => { el.hidden = true; }, 1200);
+  tone(330, 0.35);
 }
 
 /* ---------- voice ---------- */
@@ -640,7 +730,8 @@ async function startCamera() {
   cam.wctx = cam.work.getContext('2d', { willReadFrequently: true });
   $('cam-on').textContent = 'Camera on';
   $('cam-on').disabled = true;
-  $('draw-1').disabled = $('draw-2').disabled = false;
+  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = $('drive-past').disabled = false;
+  $('swap-lanes').disabled = !(cfg.boxes[0] && cfg.boxes[1]);
   cam.watchers.forEach((w) => w.reset());
   applyCamOptions();
   scheduleFrame();
@@ -656,7 +747,8 @@ function stopCamera() {
   $('overlay').hidden = true; $('cam-empty').hidden = false;
   fitFrame();
   $('cam-on').textContent = 'Turn on camera'; $('cam-on').disabled = false;
-  $('draw-1').disabled = $('draw-2').disabled = true;
+  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = $('drive-past').disabled = $('swap-lanes').disabled = true;
+  cam.finding = null; cam.drawing = null; updateCamUI();
 }
 
 // Show the whole picture at its real shape, no taller than half the screen,
@@ -666,7 +758,8 @@ function fitFrame() {
   const f = $('cam-frame'), v = $('video');
   if (!cam.stream || !v.videoWidth) { f.style.width = f.style.height = ''; return; }
   const ar = v.videoWidth / v.videoHeight;
-  const maxH = Math.max(S.running ? 120 : 200, window.innerHeight * (S.running ? 0.22 : 0.5));
+  const big = cam.drawing != null || !!cam.finding;
+  const maxH = Math.max(S.running && !big ? 120 : 200, window.innerHeight * (big ? 0.8 : S.running ? 0.22 : 0.5));
   const w = Math.min(f.parentElement.clientWidth, maxH * ar);
   f.style.width = Math.round(w) + 'px';
   f.style.height = Math.round(w / ar) + 'px';
@@ -689,6 +782,7 @@ function camFrame(t) {
   const W = 320, H = Math.round(320 * v.videoHeight / v.videoWidth);
   if (cam.work.width !== W || cam.work.height !== H) { cam.work.width = W; cam.work.height = H; }
   cam.wctx.drawImage(v, 0, 0, W, H);
+  if (cam.finding) findStep(cam.wctx.getImageData(0, 0, W, H), W, H, t);
   for (let i = 0; i < 2; i++) {
     const b = cfg.boxes[i];
     if (!b) { cam.scores[i] = 0; continue; }
@@ -714,6 +808,10 @@ function drawOverlay() {
   g.clearRect(0, 0, r.width, r.height);
   const css = getComputedStyle(document.documentElement);
   const colors = [css.getPropertyValue('--lane1').trim(), css.getPropertyValue('--lane2').trim()];
+  if (cam.finding && cam.finding.trail) {
+    g.fillStyle = colors[cam.finding.lane];
+    for (const p of cam.finding.trail) { g.beginPath(); g.arc(p.x * r.width, p.y * r.height, 5, 0, 7); g.fill(); }
+  }
   for (let i = 0; i < 2; i++) {
     const b = (cam.drag && cam.drag.lane === i) ? cam.drag.box : cfg.boxes[i];
     if (!b) continue;
@@ -734,12 +832,89 @@ function drawOverlay() {
 }
 
 function setDrawing(lane) {
+  if (cam.finding) cam.finding = null;
   cam.drawing = cam.drawing === lane ? null : lane;
+  $('cam-hint').textContent = cam.drawing == null ? 'Boxes saved. Watch the number on each box jump when a car goes through.'
+    : `Drag on the picture to draw the lane ${cam.drawing + 1} box.`;
+  updateCamUI();
+}
+
+// The preview grows while you set up boxes, with instructions on the picture itself.
+function updateCamUI() {
+  const big = cam.drawing != null || !!cam.finding;
   $('cam-frame').classList.toggle('drawing', cam.drawing != null);
   $('draw-1').setAttribute('aria-pressed', String(cam.drawing === 0));
   $('draw-2').setAttribute('aria-pressed', String(cam.drawing === 1));
-  $('cam-hint').textContent = cam.drawing == null ? 'Boxes saved. Watch the number on each box jump when a car goes through.'
-    : `Drag on the picture to draw the lane ${cam.drawing + 1} box.`;
+  $('drive-past').textContent = cam.finding ? 'Stop finding lanes' : 'Find by driving past';
+  if (cam.stream) $('swap-lanes').disabled = !(cfg.boxes[0] && cfg.boxes[1]);
+  $('cam-done').hidden = !big;
+  $('cam-tip').hidden = !big;
+  if (cam.drawing != null) $('cam-tip').textContent = `Drag across lane ${cam.drawing + 1}, just past the start line.`;
+  const was = cam.wasBig;
+  cam.wasBig = big;
+  fitFrame();
+  if (big && !was) $('cam-frame').scrollIntoView({ block: 'center', behavior: 'smooth' });
+}
+
+/* Find lanes: drive each car past once; the box goes across its path. */
+const FIND_TIPS = {
+  learning: 'Hands and cars still for a moment: learning the empty track…',
+  waiting: (n) => `Now drive the lane ${n} car past the camera.`,
+  tracking: 'Following the car…',
+};
+// First look for the steel rails in the picture (instant); if that isn't
+// confident, ask to drive each car past instead.
+function findLanes() {
+  if (!cam.stream || !cam.work || !cam.work.width) return;
+  cam.drawing = null;
+  const W = cam.work.width, H = cam.work.height;
+  const r = TrackFinder.find(cam.wctx.getImageData(0, 0, W, H).data, W, H, 4);
+  if (!r) { startFinding(); $('cam-hint').textContent = "Couldn't see the rails clearly, so let's find the lanes by driving past."; return; }
+  r.lanes.forEach((b, i) => { cfg.boxes[i] = b; cam.watchers[i].reset(); });
+  store.save();
+  cam.finding = null;
+  updateCamUI();
+  $('cam-hint').textContent = `Found both lanes from the rails${r.line ? ', on the START/FINISH line' : ''}. Lane 1 is the ${Math.abs(r.angle) < 45 ? 'top' : 'left'} one: tap Swap lanes if yours is the other. If a box looks off, redraw it or find by driving past.`;
+}
+function startFinding() {
+  if (!cam.stream) return;
+  cam.drawing = null;
+  cam.finding = { lane: 0, finder: new LaneFinder(), state: '' };
+  updateCamUI();
+}
+function swapLanes() {
+  cfg.boxes = [cfg.boxes[1], cfg.boxes[0]];
+  store.save();
+  cam.watchers.forEach((w) => w.reset());
+  $('cam-hint').textContent = 'Lanes swapped.';
+  drawOverlay();
+}
+function stopFinding(msg) {
+  cam.finding = null;
+  if (msg) $('cam-hint').textContent = msg;
+  updateCamUI();
+}
+function findStep(img, W, H, t) {
+  const f = cam.finding;
+  const r = f.finder.feed(img.data, W, H, t, 4);
+  f.trail = r.trail;
+  if (r.state !== f.state) {
+    f.state = r.state;
+    const tip = FIND_TIPS[r.state];
+    if (tip) $('cam-tip').textContent = typeof tip === 'function' ? tip(f.lane + 1) : tip;
+  }
+  if (r.state === 'found') {
+    cfg.boxes[f.lane] = r.box; store.save();
+    cam.watchers[f.lane].reset();
+    if (f.lane === 0) {
+      cam.finding = { lane: 1, finder: new LaneFinder({ learnFrames: 8 }), state: '' };
+      $('cam-tip').textContent = 'Lane 1 found. Park that car, then drive the lane 2 car past.';
+    } else {
+      stopFinding('Both lanes found. Check each box sits across its own lane; redraw one by hand if it doesn\'t.');
+    }
+  } else if (r.state === 'failed') {
+    stopFinding(`Didn't see the lane ${f.lane + 1} car go past. Press Find lanes to try again, at normal speed, with hands out of the picture.`);
+  }
 }
 
 (function wireDrawing() {
@@ -797,8 +972,15 @@ async function start() {
       try { ensureAudioCtx(); } catch (e) {}
     }
     S.running = true;
+    S.goTime = null;
     fitFrame();
     keepAwake(true);
+    if (cfg.startMode !== 'now') {
+      S.phase = 'countdown';
+      const live = $('status-text').textContent;
+      setStatus('Get ready…', 'live');
+      runCountdown(() => { S.phase = 'race'; S.goTime = now(); setStatus(live, 'live'); });
+    } else S.phase = 'race';
     render();
     updateButtons();
   } catch (err) {
@@ -811,6 +993,8 @@ async function start() {
 
 function stop() {
   S.running = false;
+  if (S.phase === 'countdown') cancelCountdown();
+  S.phase = null;
   fitFrame();
   if (cfg.mode === 'mic') stopMic();
   keepAwake(false);
@@ -822,6 +1006,7 @@ function stop() {
 
 function clearLaps() {
   resetLanes();
+  S.goTime = null;
   if (audio.node && audio.node.port) audio.node.port.postMessage({ reset: true });
   if (audio.detector) audio.detector.reset();
   cam.watchers.forEach((w) => w.resetLaps());
@@ -859,6 +1044,10 @@ $('cam-on').addEventListener('click', async () => {
 });
 $('draw-1').addEventListener('click', () => setDrawing(0));
 $('draw-2').addEventListener('click', () => setDrawing(1));
+$('find-lanes').addEventListener('click', findLanes);
+$('drive-past').addEventListener('click', () => (cam.finding ? stopFinding('Stopped finding lanes.') : startFinding()));
+$('swap-lanes').addEventListener('click', swapLanes);
+$('cam-done').addEventListener('click', () => { if (cam.finding) stopFinding('Stopped finding lanes.'); else if (cam.drawing != null) setDrawing(cam.drawing); });
 
 /* ---------- settings ---------- */
 function bindRange(id, key, outFmt, after) {
@@ -870,6 +1059,8 @@ function bindRange(id, key, outFmt, after) {
 bindRange('rise', 'rise', (v) => v + ' dB', () => { pushMicOptions(); showMeter(null); });
 bindRange('cam-thr', 'camThr', (v) => String(v), applyCamOptions);
 bindRange('minlap', 'minLap', (v) => v.toFixed(1) + ' s', () => { pushMicOptions(); applyCamOptions(); });
+$('start-mode').value = cfg.startMode;
+$('start-mode').addEventListener('change', () => { cfg.startMode = $('start-mode').value; store.save(); });
 $('race').value = String(cfg.race);
 $('race').addEventListener('change', () => { cfg.race = Number($('race').value); store.save(); S.lanes.forEach((l) => { l.finishedAt = null; recompute(l); }); render(); });
 $('cues').value = cfg.cues;

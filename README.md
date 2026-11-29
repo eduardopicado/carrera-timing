@@ -23,6 +23,18 @@ If laps are missed or extra laps appear, use **Settings**:
 
 **Check a recording** runs the mic detector over a Voice Memos recording, so you can test settings without the track running.
 
+## Race start
+
+Settings › Race start: **3, 2, 1, GO** (default), **start lights** (five red lights, then a random wait before they go out), or straight away. Each step beeps. A car that crosses its line before GO gets a "jump start" mark and that crossing doesn't count. With a start signal, race totals run from GO.
+
+## Finding the lanes automatically
+
+In camera mode, **Find lanes automatically** looks for the steel rails in the picture: four long bright parallel lines, two either side of each lane's slot. It places a box across each lane on the START/FINISH checks, instantly (`TrackFinder` in `lanes.js`, tested by `test/trackfinder.test.js`). Lane 1 is the top (or left) one; **Swap lanes** swaps them.
+
+If it can't see the rails clearly, or you press **Find by driving past**, it learns the empty track and asks you to drive each car past once. It follows the moving car, fits a line through its path and puts a box across it (`LaneFinder`, tested by `test/finder.test.js`).
+
+Boxes can always be drawn by hand. The preview grows to most of the screen while you set boxes up.
+
 ## Lap alerts
 
 So you can tell how a lap went without looking away from the track, each lap gets a sound and a full-screen flash:
@@ -76,4 +88,6 @@ node test/detector.test.js /tmp/laps.f32 48000
 node test/blips.test.js /tmp/laps.f32 48000
 node test/cues.test.js /tmp/laps.f32 48000
 node test/lanes.test.js
+node test/finder.test.js
+node test/trackfinder.test.js
 ```
