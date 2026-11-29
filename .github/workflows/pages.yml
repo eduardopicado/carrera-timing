@@ -27,8 +27,8 @@ jobs:
             node test/blips.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
             node test/cues.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
           done
-      - name: Camera lane watcher
-        run: node test/lanes.test.js
+      - name: Camera lane watcher and lane finder
+        run: node test/lanes.test.js && node test/finder.test.js
 
   # Upload and deploy are separate jobs, as in GitHub's Pages starter
   # workflows. In one job, deploy-pages looked the artifact up less than a
