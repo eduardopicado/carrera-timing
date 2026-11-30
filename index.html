@@ -201,6 +201,15 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 .lights { display: flex; gap: clamp(10px, 3vw, 28px); }
 .lights i { width: clamp(44px, 13vw, 120px); aspect-ratio: 1; border-radius: 50%; background: #2a2d31; border: 4px solid #111; box-shadow: inset 0 -6px 0 #0006; }
 .lights i.on { background: radial-gradient(circle at 40% 35%, #ff8a80, var(--kerb) 55%, #8e1a14); box-shadow: 0 0 28px var(--kerb); }
+.link-pill { margin-left: auto; font: 700 13px/1 var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 6px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
+.link-pill.ok { color: var(--t-pb); border-color: var(--t-pb); }
+.code-in { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; width: 8em; font: 700 22px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; }
+.code-big { font: 700 clamp(48px, 13vw, 84px)/1 var(--display); letter-spacing: .14em; font-variant-numeric: tabular-nums; }
+.link-idle { display: grid; gap: 16px; }
+.link-live { display: grid; gap: 10px; }
+/* Showing another device's laps: no inputs of our own */
+body.showing #cam, body.showing #meter, body.showing .controls, body.showing .modes, body.showing #tools { display: none !important; }
+body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
 .chip.jump { background: var(--t-slow); color: var(--asphalt); }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 </style>
@@ -209,6 +218,7 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 <div class="wrap">
   <header class="top">
     <div class="brand"><span class="flag" aria-hidden="true"></span>Pit Wall</div>
+    <span class="link-pill" id="link-pill" hidden></span>
     <div class="modes" role="tablist" aria-label="Timing mode">
       <button id="mode-mic" role="tab" data-mode="mic" aria-selected="true">Mic · 1 car</button>
       <button id="mode-cam" role="tab" data-mode="cam" aria-selected="false">Camera · 2 cars</button>
@@ -305,6 +315,28 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
     </div>
   </details>
 
+  <details id="second">
+    <summary>Second screen</summary>
+    <div class="settings-body">
+      <p class="hint">Time on one device and show the laps big on another: say the iPhone over the track and the iPad beside it. Each device still works on its own. Both need internet; lap times and the pairing code pass through a free public relay service, nothing else.</p>
+      <div class="link-idle" id="link-idle">
+        <div class="field">
+          <span class="label">On the device doing the timing</span>
+          <div class="row"><button class="btn" id="link-send" type="button">Send laps to another screen</button></div>
+        </div>
+        <div class="field">
+          <label for="link-code">On the device showing the laps</label>
+          <div class="row"><input id="link-code" class="code-in" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="7" placeholder="K7P-X2Q"><button class="btn" id="link-show" type="button">Show laps from another device</button></div>
+        </div>
+      </div>
+      <div class="link-live" id="link-live" hidden>
+        <div class="code-big" id="link-code-big"></div>
+        <p class="hint" id="link-status"></p>
+        <div class="row"><button class="btn" id="link-stop" type="button">Stop</button></div>
+      </div>
+    </div>
+  </details>
+
   <details id="tools">
     <summary>Check a recording</summary>
     <div class="settings-body">
@@ -354,12 +386,14 @@ const S = {
 };
 function newLane(i) { return { i, passes: [], laps: [], finishedAt: null, jump: false }; }
 // Race time runs from GO when there was a start signal, otherwise from the first crossing.
-const laneTotal = (lane) => lane.finishedAt - (S.goTime != null ? S.goTime : lane.passes[0]);
+const laneTotal = (lane) => (lane.remoteTotal != null ? lane.remoteTotal : lane.finishedAt - (S.goTime != null ? S.goTime : lane.passes[0]));
 function resetLanes() { S.lanes = [newLane(0), newLane(1)]; }
 resetLanes();
 
-function laneCount() { return cfg.mode === 'cam' ? 2 : 1; }
-function laneName(i) { return cfg.mode === 'cam' ? 'Lane ' + (i + 1) : 'Car'; }
+function laneCount() { return S.remote ? S.remote.laneCount : (cfg.mode === 'cam' ? 2 : 1); }
+const twoLanes = () => laneCount() === 2;
+const raceLaps = () => (S.remote ? S.remote.race : cfg.race);
+function laneName(i) { return twoLanes() ? 'Lane ' + (i + 1) : 'Car'; }
 
 function recompute(lane) {
   lane.laps = lane.passes.slice(1).map((t, k) => t - lane.passes[k]);
@@ -412,7 +446,7 @@ function render() {
     const last = laps.length ? laps[laps.length - 1] : null;
     const prev = laps.length > 1 ? laps[laps.length - 2] : null;
     const lastCls = last == null ? '' : last === overall ? 'c-best' : last === best ? 'c-pb' : (prev != null && last > prev ? 'c-slow' : '');
-    const count = cfg.race ? `<b>${Math.min(laps.length, cfg.race)}</b> / ${cfg.race}` : `<b>${laps.length}</b> ${laps.length === 1 ? 'lap' : 'laps'}`;
+    const count = raceLaps() ? `<b>${Math.min(laps.length, raceLaps())}</b> / ${raceLaps()}` : `<b>${laps.length}</b> ${laps.length === 1 ? 'lap' : 'laps'}`;
     let status = '';
     if (lane.finishedAt != null) {
       const pos = finishers.indexOf(lane) + 1;
@@ -447,6 +481,7 @@ function render() {
   }
   board.innerHTML = html;
   tick();
+  publishSoon();
 }
 
 function flash(i) {
@@ -458,7 +493,7 @@ function flash(i) {
 
 // Running lap clocks.
 function now() {
-  if (S.source === 'mic' && audio.ctx) return audio.ctx.currentTime;
+  if (S.source === 'mic' && audio.ctx) return audio.ctx.currentTime;   // 'remote' and 'cam' use the page clock
   return performance.now() / 1000;
 }
 function tick() {
@@ -510,7 +545,7 @@ function lapAlert(lane, prevOverall) {
 let flashTimer = 0;
 function showLapFlash(lane, kind, lap, prev, prevOverall) {
   const el = $('lap-flash');
-  const who = cfg.mode === 'cam' ? 'Lane ' + (lane.i + 1) + ' · ' : '';
+  const who = twoLanes() ? 'Lane ' + (lane.i + 1) + ' · ' : '';
   const label = { best: 'Session best', faster: 'Faster', slower: 'Slower', first: 'Lap 1' }[kind];
   let note = '';
   if (kind === 'best' && isFinite(prevOverall)) note = (prevOverall - lap).toFixed(2) + ' under the old best';
@@ -543,16 +578,16 @@ function showCount(num, note, go) {
 }
 // Runs the start sequence; calls go() at the start signal. Tones stay under 2 kHz,
 // below what the mic detector listens to.
-function runCountdown(go) {
+function runCountdown(go, o = {}) {
   const at = (ms, fn) => countTimers.push(setTimeout(fn, ms));
-  const lights = cfg.startMode === 'lights';
+  const lights = (o.mode || cfg.startMode) === 'lights';
   $('lights').hidden = !lights;
   const bulbs = [...$('lights').children];
   bulbs.forEach((b) => b.classList.remove('on'));
   if (lights) {
     showCount('', 'Get ready');
     bulbs.forEach((b, k) => at(800 + k * 1000, () => { b.classList.add('on'); tone(660, 0.15); }));
-    const hold = 4800 + 500 + Math.random() * 2500;       // all five on, then a random wait
+    const hold = 4800 + (o.hold != null ? o.hold : 500 + Math.random() * 2500);   // all five on, then a random wait
     at(hold, () => { bulbs.forEach((b) => b.classList.remove('on')); $('lights').hidden = true; showCount('GO', '', true); tone(1320, 0.45); go(); });
     at(hold + 900, () => { $('countdown').hidden = true; });
   } else {
@@ -570,7 +605,7 @@ function jumpStart(lane) {
   lane.jump = true;
   render();
   const el = $('lap-flash');
-  $('flash-label').textContent = (cfg.mode === 'cam' ? 'Lane ' + (lane.i + 1) + ' · ' : '') + 'Jump start';
+  $('flash-label').textContent = (twoLanes() ? 'Lane ' + (lane.i + 1) + ' · ' : '') + 'Jump start';
   $('flash-time').textContent = '!';
   $('flash-note').textContent = 'Crossed the line before GO. That crossing doesn\'t count.';
   el.className = 'lap-flash slower';
@@ -582,7 +617,7 @@ function jumpStart(lane) {
 /* ---------- voice ---------- */
 function say(lane, t, kind) {
   try {
-    const words = (cfg.mode === 'cam' ? 'Lane ' + (lane.i + 1) + ', ' : '') + (kind === 'best' ? 'best lap, ' : '') + t.toFixed(2);
+    const words = (twoLanes() ? 'Lane ' + (lane.i + 1) + ', ' : '') + (kind === 'best' ? 'best lap, ' : '') + t.toFixed(2);
     const u = new SpeechSynthesisUtterance(words);
     u.rate = 1.15;
     speechSynthesis.cancel();
@@ -979,7 +1014,9 @@ async function start() {
       S.phase = 'countdown';
       const live = $('status-text').textContent;
       setStatus('Get ready…', 'live');
-      runCountdown(() => { S.phase = 'race'; S.goTime = now(); setStatus(live, 'live'); });
+      const cd = { mode: cfg.startMode, hold: 500 + Math.random() * 2500 };
+      runCountdown(() => { S.phase = 'race'; S.goTime = now(); setStatus(live, 'live'); render(); }, cd);
+      sendEvent(Object.assign({ type: 'countdown' }, cd));
     } else S.phase = 'race';
     render();
     updateButtons();
@@ -993,7 +1030,7 @@ async function start() {
 
 function stop() {
   S.running = false;
-  if (S.phase === 'countdown') cancelCountdown();
+  if (S.phase === 'countdown') { cancelCountdown(); sendEvent({ type: 'cancel' }); }
   S.phase = null;
   fitFrame();
   if (cfg.mode === 'mic') stopMic();
@@ -1021,6 +1058,191 @@ function updateButtons() {
 
 $('go').addEventListener('click', () => (S.running ? stop() : start()));
 $('reset').addEventListener('click', () => { clearLaps(); S.source = null; render(); setStatus('Cleared. Press Start when the car is ready.'); });
+
+/* ---------- second screen: one device times, another shows the laps ----------
+   The timing device sends the whole board (lap times, running clocks, race
+   state) to a free public MQTT relay whenever it changes, retained so a screen
+   that connects late catches up at once. The screen rebuilds the board and
+   plays its own lap sounds, flash and countdown. Nothing else is sent. */
+const RELAYS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+const MQTT_JS = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';
+const link = { role: null, client: null, code: null, lastHello: 0, lastState: 0, timer: 0, pub: 0 };
+// For testing on a computer only: ?relay=ws://localhost:PORT/... points at a local broker.
+function relayUrls() {
+  const q = new URLSearchParams(location.search).get('relay');
+  return q && /^wss?:\/\/(localhost|127\.0\.0\.1)(:\d+)?\//.test(q) ? [q] : RELAYS;
+}
+function loadMqtt() {
+  if (window.mqtt) return Promise.resolve();
+  return new Promise((res, rej) => {
+    const el = document.createElement('script');
+    el.src = MQTT_JS; el.onload = res;
+    el.onerror = () => rej(new Error("Couldn't load the relay library. Check the internet connection."));
+    document.head.appendChild(el);
+  });
+}
+async function relayConnect() {
+  await loadMqtt();
+  for (const url of relayUrls()) {
+    try {
+      return await new Promise((res, rej) => {
+        const c = mqtt.connect(url, { clientId: 'pitwall-' + Math.random().toString(16).slice(2, 10), clean: true, connectTimeout: 6000, reconnectPeriod: 3000 });
+        const to = setTimeout(() => { c.end(true); rej(new Error('timeout')); }, 7000);
+        c.once('connect', () => { clearTimeout(to); res(c); });
+        c.once('error', (e) => { clearTimeout(to); c.end(true); rej(e); });
+      });
+    } catch (e) { /* try the next relay */ }
+  }
+  throw new Error("Couldn't reach the relay service. Check the internet connection and try again.");
+}
+const topic = (k) => `pitwall/v1/${link.code}/${k}`;
+const showCode = (c) => c.slice(0, 3) + '-' + c.slice(3);
+function newCode() {
+  const A = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  return Array.from(crypto.getRandomValues(new Uint32Array(6)), (v) => A[v % A.length]).join('');
+}
+
+function snapshot() {
+  const n = laneCount(), t = now();
+  return { v: 1, laneCount: n, race: cfg.race, running: S.running, phase: S.phase || null,
+    lanes: S.lanes.slice(0, n).map((l) => ({
+      laps: l.laps.slice(), started: l.passes.length > 0, jump: !!l.jump,            // full precision: rounding can turn a near-tie into a tie
+      total: l.finishedAt != null ? laneTotal(l) : null,
+      since: S.running && l.passes.length && l.finishedAt == null ? +(t - l.passes[l.passes.length - 1]).toFixed(3) : null })) };
+}
+function publishState() {
+  if (link.role !== 'send' || !link.client || !link.client.connected) return;
+  link.client.publish(topic('state'), JSON.stringify(snapshot()), { retain: true, qos: 0 });
+}
+function publishSoon() {
+  if (link.role !== 'send') return;
+  clearTimeout(link.pub); link.pub = setTimeout(publishState, 50);
+}
+function sendEvent(e) {
+  if (link.role === 'send' && link.client && link.client.connected) link.client.publish(topic('event'), JSON.stringify(e));
+}
+
+// The screen: rebuild the board from the timing device's snapshot.
+function applyRemote(st) {
+  if (!st || !Array.isArray(st.lanes)) return;
+  const fresh = !S.remote;
+  const prevOverall = bestOverall();
+  S.remote = { laneCount: st.laneCount === 2 ? 2 : 1, race: st.race || 0 };
+  S.source = 'remote'; S.running = !!st.running; S.phase = st.phase;
+  const t = performance.now() / 1000, alerts = [];
+  st.lanes.slice(0, 2).forEach((ls, i) => {
+    const lane = S.lanes[i], before = lane.laps.length, wasJump = lane.jump;
+    lane.laps = (ls.laps || []).map(Number);
+    const prevLast = lane.passes.length ? lane.passes[lane.passes.length - 1] : t;
+    const last = ls.since != null ? t - ls.since : prevLast;
+    const passes = [last];
+    for (let k = lane.laps.length - 1; k >= 0; k--) passes.unshift(passes[0] - lane.laps[k]);
+    lane.passes = ls.started ? passes : [];
+    lane.remoteTotal = ls.total;
+    lane.finishedAt = ls.total != null ? last : null;
+    lane.jump = !!ls.jump;
+    if (!fresh && lane.jump && !wasJump) { lane.jump = false; alerts.push(() => jumpStart(lane)); }
+    if (!fresh && lane.laps.length > before) alerts.push(() => { flash(i); lapAlert(lane, prevOverall); });
+  });
+  render();
+  alerts.forEach((f) => f());
+  link.lastState = Date.now();
+}
+
+function setLinkUI() {
+  const live = !!link.role;
+  $('link-idle').hidden = live; $('link-live').hidden = !live;
+  document.body.classList.toggle('showing', link.role === 'show');
+  const pill = $('link-pill');
+  pill.hidden = !live;
+  if (!live) return;
+  $('link-code-big').textContent = showCode(link.code);
+  const ok = link.client && link.client.connected;
+  let msg;
+  if (link.role === 'send') {
+    const seen = Date.now() - link.lastHello < 12000;
+    msg = !ok ? 'Reconnecting to the relay…' : seen ? 'A screen is showing these laps.' : 'Open Pit Wall on the other device, go to Second screen, and enter this code.';
+    pill.textContent = `Sending · ${showCode(link.code)}`; pill.classList.toggle('ok', ok && seen);
+  } else {
+    const fresh = Date.now() - link.lastState < 12000;
+    msg = !ok ? 'Reconnecting to the relay…' : fresh ? 'Showing laps from the timing device.' : 'Connected. Waiting for the timing device: press Send laps to another screen on it.';
+    pill.textContent = `Showing · ${showCode(link.code)}`; pill.classList.toggle('ok', ok && fresh);
+  }
+  $('link-status').textContent = msg;
+}
+
+async function startSending() {
+  if (link.role) return;
+  link.code = cfg.linkCode || newCode();
+  cfg.linkCode = link.code; store.save();
+  $('link-send').disabled = true; $('link-send').textContent = 'Connecting…';
+  try { link.client = await relayConnect(); }
+  catch (e) { setStatus(e.message, 'error'); return; }
+  finally { $('link-send').disabled = false; $('link-send').textContent = 'Send laps to another screen'; }
+  link.role = 'send';
+  link.client.subscribe(topic('hello'));
+  link.client.on('message', (tp) => { if (tp === topic('hello')) { link.lastHello = Date.now(); publishState(); setLinkUI(); } });
+  link.client.on('connect', () => { publishState(); setLinkUI(); });
+  link.client.on('offline', setLinkUI);
+  link.timer = setInterval(() => { publishState(); setLinkUI(); }, 4000);
+  publishState();
+  setLinkUI();
+}
+
+async function startShowing() {
+  if (link.role) return;
+  const code = $('link-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length !== 6) { setStatus('The code is 6 letters and numbers, like K7P-X2Q. It shows on the timing device.', 'error'); return; }
+  try { ensureAudioCtx(); } catch (e) {}          // this tap unlocks the lap sounds
+  if (S.running) stop();
+  if (cfg.mode === 'cam') stopCamera();
+  link.code = code; cfg.showCode = code; store.save();
+  $('link-show').disabled = true; $('link-show').textContent = 'Connecting…';
+  try { link.client = await relayConnect(); }
+  catch (e) { setStatus(e.message, 'error'); return; }
+  finally { $('link-show').disabled = false; $('link-show').textContent = 'Show laps from another device'; }
+  link.role = 'show';
+  clearLaps(); S.remote = null; S.running = false;
+  const hello = () => { if (link.client.connected) link.client.publish(topic('hello'), '1'); };
+  link.client.subscribe([topic('state'), topic('event')], hello);
+  link.client.on('connect', () => { link.client.subscribe([topic('state'), topic('event')]); hello(); setLinkUI(); });
+  link.client.on('offline', setLinkUI);
+  link.client.on('message', (tp, buf) => {
+    const txt = String(buf); if (!txt) return;
+    let d; try { d = JSON.parse(txt); } catch (e) { return; }
+    if (tp === topic('state')) { applyRemote(d); setLinkUI(); }
+    else if (tp === topic('event')) {
+      if (d.type === 'countdown') runCountdown(() => {}, { mode: d.mode === 'lights' ? 'lights' : 'count', hold: Number(d.hold) || 0 });
+      else if (d.type === 'cancel') cancelCountdown();
+    }
+  });
+  link.timer = setInterval(() => { hello(); setLinkUI(); }, 4000);
+  setStatus(`Showing laps from ${showCode(code)}.`);
+  $('second').open = true;
+  render();
+  setLinkUI();
+}
+
+function stopLink() {
+  const was = link.role;
+  clearInterval(link.timer);
+  if (link.client) {
+    if (was === 'send' && link.client.connected) link.client.publish(topic('state'), '', { retain: true });   // clear the shared board
+    link.client.end(false);
+  }
+  link.role = null; link.client = null;
+  if (was === 'show') {
+    cancelCountdown();
+    S.remote = null; S.source = null; S.running = false; S.phase = null;
+    clearLaps();
+    setMode(cfg.mode);
+  }
+  setLinkUI();
+}
+$('link-send').addEventListener('click', startSending);
+$('link-show').addEventListener('click', startShowing);
+$('link-stop').addEventListener('click', stopLink);
+$('link-code').value = cfg.showCode ? showCode(cfg.showCode) : '';
 
 /* ---------- mode switch ---------- */
 function setMode(mode) {
