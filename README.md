@@ -11,7 +11,7 @@ It shows the running lap, last, best and average lap, and a lap list. The fastes
 
 1. Open **https://eduardopicado.github.io/carrera-timing/** in Safari. Safari only allows the mic and camera on https pages. Use Share › Add to Home Screen to get an app icon.
 2. **Mic:** place the phone within about 20 cm of the lap counter and press **Start**. The first time the car passes starts lap 1.
-3. **Camera:** turn on the camera and tap **Draw lane 1 box**. Drag a narrow box across lane 1 just past the line, then do the same for lane 2. Press **Start**. The number on each box shows how much the picture is changing, and it should jump when a car goes through.
+3. **Camera:** turn on the camera and tap **Draw lane 1 box**. Drag a narrow box across lane 1 just past the line, then do the same for lane 2. Press **Start**. The number on each box shows how much the picture is changing, and it should jump when a car goes through. It says "parked" while a car sits stopped in its box.
 
 If laps are missed or extra laps appear, use **Settings**:
 
@@ -74,6 +74,8 @@ The detector runs in an AudioWorklet, with a main-thread fallback for older Safa
 ## How the camera detection works
 
 `lanes.js` keeps a slowly updated picture of the empty track inside each box. Each frame is scored by how much its colours differ from that picture, with each colour channel's average subtracted so auto-exposure and shadows don't count as cars. Colour matters: a red car can be exactly as bright as grey track. A lap is the first frame over the trigger, and timing is accurate to one camera frame (about 17 ms at 60 fps).
+
+Each box is a small state machine: empty, occupied (a car is going through), parked (something has stayed more than 3 s) and leaving. A car is counted once per visit: when it enters the box, or, if it was already sitting there when you pressed Start, when it drives off. So a car waiting on the grid with its nose in the box starts lap 1 as it goes at GO (or gets a jump start if it goes early), and a car that stops in its box mid-race isn't counted again when it drives off. If something that isn't a car changes the picture for good (a lamp comes on, the phone gets nudged), that change counts as one crossing and the next pass during the following 3 s is missed, then the box carries on with the new picture. `test/lanes.test.js` covers each of these.
 
 ## Files
 

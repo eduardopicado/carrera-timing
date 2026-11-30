@@ -841,9 +841,11 @@ function camFrame(t) {
     const px = cam.wctx.getImageData(x, y, w, h).data;
     const rgb = new Float32Array(w * h * 3);
     for (let k = 0, j = 0; k < rgb.length; k += 3, j += 4) { rgb[k] = px[j]; rgb[k + 1] = px[j + 1]; rgb[k + 2] = px[j + 2]; }
-    const lap = cam.watchers[i].process(rgb, t);
-    cam.scores[i] = cam.watchers[i].score;
-    if (lap && S.running && S.source === 'cam') onPass(i, t, false);
+    const watcher = cam.watchers[i];
+    const lap = watcher.process(rgb, t);
+    cam.scores[i] = watcher.score;
+    // lastLap is the lap's own time: a pass past something parked in the box is only recognised once it is over.
+    if (lap && S.running && S.source === 'cam') onPass(i, watcher.lastLap, false);
   }
   drawOverlay();
 }
@@ -873,7 +875,7 @@ function drawOverlay() {
     g.fillRect(x, y, w, h);
     g.strokeRect(x, y, w, h);
     g.font = '600 14px Barlow, system-ui, sans-serif';
-    const label = `Lane ${i + 1} · ${Math.round(cam.scores[i])}`;
+    const label = `Lane ${i + 1} · ${cam.watchers[i].parked ? 'parked' : Math.round(cam.scores[i])}`;
     const tw = g.measureText(label).width + 10;
     const ly = y > 22 ? y - 22 : y + h + 2;
     g.fillStyle = colors[i]; g.fillRect(x, ly, tw, 20);
