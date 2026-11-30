@@ -82,6 +82,7 @@ The detector runs in an AudioWorklet, with a main-thread fallback for older Safa
 - `detector.js`: mic pass detector
 - `lanes.js`: camera lane watcher
 - `cues.js`: lap sounds
+- `session.js`: the race session's states and allowed transitions (idle, arming, countdown, racing, stopped, reviewing, mirroring)
 - `samples/13-laps.m4a`: the reference recording
 - `test/`: detector tests
 
@@ -99,4 +100,5 @@ node test/cues.test.js /tmp/laps.f32 48000
 node test/lanes.test.js
 node test/finder.test.js
 node test/trackfinder.test.js
+node test/session.test.js
 ```

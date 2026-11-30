@@ -366,6 +366,7 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
 <script src="detector.js"></script>
 <script src="lanes.js"></script>
 <script src="cues.js"></script>
+<script src="session.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -380,10 +381,26 @@ const cfg = store.load();
 
 /* ---------- race state ---------- */
 const S = {
-  running: false,
-  source: null,            // 'mic' | 'cam' | 'file' while laps on the board came from there
+  state: 'idle',           // see session.js: idle, arming, countdown, racing, stopped, reviewing, mirroring
+  source: null,            // 'mic' | 'cam' | 'file' | 'remote': where the laps on the board came from
   lanes: [],
 };
+// running and phase are read-only views of the state; nothing assigns them.
+Object.defineProperties(S, {
+  running: { get: () => S.state === 'countdown' || S.state === 'racing' || (S.state === 'mirroring' && !!(S.remote && S.remote.running)) },
+  phase: { get: () => (S.state === 'countdown' ? 'countdown' : S.state === 'racing' ? 'race' : S.state === 'mirroring' && S.remote ? S.remote.phase : null) },
+});
+// The only way to change the session. Refuses moves the table doesn't allow.
+function setSession(to) {
+  if (S.state === to && to !== 'reviewing') return true;
+  if (!canGo(S.state, to)) { console.warn(`session: ${S.state} -> ${to} refused`); return false; }
+  S.state = to;
+  document.body.dataset.session = to;
+  applySessionUI();
+  return true;
+}
+const atRest = () => AT_REST.includes(S.state);
+const restState = () => (S.lanes.some((l) => l.passes.length) ? 'stopped' : 'idle');
 function newLane(i) { return { i, passes: [], laps: [], finishedAt: null, jump: false }; }
 // Race time runs from GO when there was a start signal, otherwise from the first crossing.
 const laneTotal = (lane) => (lane.remoteTotal != null ? lane.remoteTotal : lane.finishedAt - (S.goTime != null ? S.goTime : lane.passes[0]));
@@ -765,8 +782,7 @@ async function startCamera() {
   cam.wctx = cam.work.getContext('2d', { willReadFrequently: true });
   $('cam-on').textContent = 'Camera on';
   $('cam-on').disabled = true;
-  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = $('drive-past').disabled = false;
-  $('swap-lanes').disabled = !(cfg.boxes[0] && cfg.boxes[1]);
+  updateCamUI();
   cam.watchers.forEach((w) => w.reset());
   applyCamOptions();
   scheduleFrame();
@@ -782,7 +798,6 @@ function stopCamera() {
   $('overlay').hidden = true; $('cam-empty').hidden = false;
   fitFrame();
   $('cam-on').textContent = 'Turn on camera'; $('cam-on').disabled = false;
-  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = $('drive-past').disabled = $('swap-lanes').disabled = true;
   cam.finding = null; cam.drawing = null; updateCamUI();
 }
 
@@ -867,6 +882,7 @@ function drawOverlay() {
 }
 
 function setDrawing(lane) {
+  if (TIMING.includes(S.state) && cam.drawing == null) return;
   if (cam.finding) cam.finding = null;
   cam.drawing = cam.drawing === lane ? null : lane;
   $('cam-hint').textContent = cam.drawing == null ? 'Boxes saved. Watch the number on each box jump when a car goes through.'
@@ -874,6 +890,15 @@ function setDrawing(lane) {
   updateCamUI();
 }
 
+// Camera setup, as one phase: off, preview, drawing, finding, ready, or timing
+// (setup tools locked while the session is timing).
+function camPhase() {
+  if (!cam.stream) return 'off';
+  if (TIMING.includes(S.state)) return 'timing';
+  if (cam.drawing != null) return 'drawing';
+  if (cam.finding) return 'finding';
+  return cfg.boxes[0] && cfg.boxes[1] ? 'ready' : 'preview';
+}
 // The preview grows while you set up boxes, with instructions on the picture itself.
 function updateCamUI() {
   const big = cam.drawing != null || !!cam.finding;
@@ -881,7 +906,9 @@ function updateCamUI() {
   $('draw-1').setAttribute('aria-pressed', String(cam.drawing === 0));
   $('draw-2').setAttribute('aria-pressed', String(cam.drawing === 1));
   $('drive-past').textContent = cam.finding ? 'Stop finding lanes' : 'Find by driving past';
-  if (cam.stream) $('swap-lanes').disabled = !(cfg.boxes[0] && cfg.boxes[1]);
+  const phase = camPhase(), tools = phase !== 'off' && phase !== 'timing';
+  $('draw-1').disabled = $('draw-2').disabled = $('find-lanes').disabled = $('drive-past').disabled = !tools;
+  $('swap-lanes').disabled = !tools || !(cfg.boxes[0] && cfg.boxes[1]);
   $('cam-done').hidden = !big;
   $('cam-tip').hidden = !big;
   if (cam.drawing != null) $('cam-tip').textContent = `Drag across lane ${cam.drawing + 1}, just past the start line.`;
@@ -900,7 +927,7 @@ const FIND_TIPS = {
 // First look for the steel rails in the picture (instant); if that isn't
 // confident, ask to drive each car past instead.
 function findLanes() {
-  if (!cam.stream || !cam.work || !cam.work.width) return;
+  if (!cam.stream || !cam.work || !cam.work.width || TIMING.includes(S.state)) return;
   cam.drawing = null;
   const W = cam.work.width, H = cam.work.height;
   const r = TrackFinder.find(cam.wctx.getImageData(0, 0, W, H).data, W, H, 4);
@@ -912,12 +939,13 @@ function findLanes() {
   $('cam-hint').textContent = `Found both lanes from the rails${r.line ? ', on the START/FINISH line' : ''}. Lane 1 is the ${Math.abs(r.angle) < 45 ? 'top' : 'left'} one: tap Swap lanes if yours is the other. If a box looks off, redraw it or find by driving past.`;
 }
 function startFinding() {
-  if (!cam.stream) return;
+  if (!cam.stream || TIMING.includes(S.state)) return;
   cam.drawing = null;
   cam.finding = { lane: 0, finder: new LaneFinder(), state: '' };
   updateCamUI();
 }
 function swapLanes() {
+  if (TIMING.includes(S.state)) return;
   cfg.boxes = [cfg.boxes[1], cfg.boxes[0]];
   store.save();
   cam.watchers.forEach((w) => w.reset());
@@ -988,6 +1016,11 @@ function applyCamOptions() {
 
 /* ---------- start / stop ---------- */
 async function start() {
+  if (!atRest()) return;                       // a second tap while the mic or camera opens does nothing
+  if (cam.finding) stopFinding();               // starting ends any box setup
+  if (cam.drawing != null) setDrawing(cam.drawing);
+  const back = restState();
+  setSession('arming');
   try {
     if (S.source !== cfg.mode || S.lanes.some((l) => l.finishedAt != null)) clearLaps();
     S.source = cfg.mode;
@@ -997,7 +1030,7 @@ async function start() {
       setStatus('Listening. Lap 1 starts when the car crosses the line at speed.', 'live');
     } else {
       await startCamera();
-      if (!cfg.boxes[0] && !cfg.boxes[1]) { setStatus('Draw a box over each lane first.', 'error'); return; }
+      if (!cfg.boxes[0] && !cfg.boxes[1]) { setSession(back); setStatus('Draw a box over each lane first.', 'error'); return; }
       cam.watchers.forEach((w) => w.resetLaps());
       setStatus('Watching. Each car starts lap 1 when it first crosses its box.', 'live');
     }
@@ -1006,39 +1039,35 @@ async function start() {
       try { if (navigator.audioSession) navigator.audioSession.type = cfg.mode === 'cam' ? 'playback' : 'auto'; } catch (e) {}
       try { ensureAudioCtx(); } catch (e) {}
     }
-    S.running = true;
     S.goTime = null;
-    fitFrame();
-    keepAwake(true);
     if (cfg.startMode !== 'now') {
-      S.phase = 'countdown';
+      setSession('countdown');
       const live = $('status-text').textContent;
       setStatus('Get ready…', 'live');
       const cd = { mode: cfg.startMode, hold: 500 + Math.random() * 2500 };
-      runCountdown(() => { S.phase = 'race'; S.goTime = now(); setStatus(live, 'live'); render(); }, cd);
+      runCountdown(() => { if (!setSession('racing')) return; S.goTime = now(); setStatus(live, 'live'); render(); }, cd);
       sendEvent(Object.assign({ type: 'countdown' }, cd));
-    } else S.phase = 'race';
+    } else setSession('racing');
+    fitFrame();
+    keepAwake(true);
     render();
-    updateButtons();
   } catch (err) {
-    S.running = false;
+    setSession(back);
     const denied = err && (err.name === 'NotAllowedError' || err.name === 'SecurityError');
     setStatus(denied ? `Access was blocked. Allow the ${cfg.mode === 'mic' ? 'microphone' : 'camera'} for this site in Safari's settings (aA menu › Website Settings), then try again.` : (err.message || String(err)), 'error');
-    updateButtons();
   }
 }
 
 function stop() {
-  S.running = false;
-  if (S.phase === 'countdown') { cancelCountdown(); sendEvent({ type: 'cancel' }); }
-  S.phase = null;
+  if (S.state !== 'countdown' && S.state !== 'racing') return;
+  if (S.state === 'countdown') { cancelCountdown(); sendEvent({ type: 'cancel' }); }
+  setSession('stopped');
   fitFrame();
   if (cfg.mode === 'mic') stopMic();
   keepAwake(false);
   const n = S.lanes.slice(0, laneCount()).reduce((a, l) => a + l.laps.length, 0);
   setStatus(n ? `Stopped. ${n} ${n === 1 ? 'lap' : 'laps'} timed.` : 'Stopped.');
   render();
-  updateButtons();
 }
 
 function clearLaps() {
@@ -1049,15 +1078,26 @@ function clearLaps() {
   cam.watchers.forEach((w) => w.resetLaps());
 }
 
-function updateButtons() {
-  const go = $('go');
-  go.textContent = S.running ? 'Stop' : 'Start';
-  go.classList.toggle('stop', S.running);
-  $('reset').disabled = S.running;
+// Every control's availability comes from the session state, in one place.
+function applySessionUI() {
+  const st = S.state, timing = TIMING.includes(st), go = $('go');
+  go.textContent = st === 'arming' ? 'Starting…' : st === 'countdown' || st === 'racing' ? 'Stop' : 'Start';
+  go.disabled = st === 'arming';
+  go.classList.toggle('stop', st === 'countdown' || st === 'racing');
+  $('reset').disabled = !atRest();
+  $('mode-mic').disabled = $('mode-cam').disabled = st === 'arming';
+  $('load-sample').disabled = $('file').disabled = !atRest();
+  $('link-show').disabled = !atRest() || !!link.role;
+  updateCamUI();
+  if (timing && cfg.mode === 'cam' && cam.stream) $('cam-hint').textContent = 'Boxes are locked while timing. Press Stop to change them.';
 }
 
-$('go').addEventListener('click', () => (S.running ? stop() : start()));
-$('reset').addEventListener('click', () => { clearLaps(); S.source = null; render(); setStatus('Cleared. Press Start when the car is ready.'); });
+$('go').addEventListener('click', () => (S.state === 'countdown' || S.state === 'racing' ? stop() : start()));
+$('reset').addEventListener('click', () => {
+  if (!atRest()) return;
+  clearLaps(); S.source = null; setSession('idle'); render();
+  setStatus('Cleared. Press Start when the car is ready.');
+});
 
 /* ---------- second screen: one device times, another shows the laps ----------
    The timing device sends the whole board (lap times, running clocks, race
@@ -1128,7 +1168,8 @@ function applyRemote(st) {
   const fresh = !S.remote;
   const prevOverall = bestOverall();
   S.remote = { laneCount: st.laneCount === 2 ? 2 : 1, race: st.race || 0 };
-  S.source = 'remote'; S.running = !!st.running; S.phase = st.phase;
+  S.remote.running = !!st.running; S.remote.phase = st.phase || null;
+  S.source = 'remote';
   const t = performance.now() / 1000, alerts = [];
   st.lanes.slice(0, 2).forEach((ls, i) => {
     const lane = S.lanes[i], before = lane.laps.length, wasJump = lane.jump;
@@ -1193,16 +1234,18 @@ async function startShowing() {
   if (link.role) return;
   const code = $('link-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length !== 6) { setStatus('The code is 6 letters and numbers, like K7P-X2Q. It shows on the timing device.', 'error'); return; }
+  if (!atRest()) { setStatus('Stop timing first, then show laps from another device.', 'error'); return; }
   try { ensureAudioCtx(); } catch (e) {}          // this tap unlocks the lap sounds
-  if (S.running) stop();
   if (cfg.mode === 'cam') stopCamera();
   link.code = code; cfg.showCode = code; store.save();
   $('link-show').disabled = true; $('link-show').textContent = 'Connecting…';
   try { link.client = await relayConnect(); }
   catch (e) { setStatus(e.message, 'error'); return; }
   finally { $('link-show').disabled = false; $('link-show').textContent = 'Show laps from another device'; }
+  if (!atRest()) { link.client.end(true); link.client = null; return; }   // started timing while connecting
   link.role = 'show';
-  clearLaps(); S.remote = null; S.running = false;
+  clearLaps(); S.remote = null;
+  setSession('mirroring');
   const hello = () => { if (link.client.connected) link.client.publish(topic('hello'), '1'); };
   link.client.subscribe([topic('state'), topic('event')], hello);
   link.client.on('connect', () => { link.client.subscribe([topic('state'), topic('event')]); hello(); setLinkUI(); });
@@ -1233,8 +1276,9 @@ function stopLink() {
   link.role = null; link.client = null;
   if (was === 'show') {
     cancelCountdown();
-    S.remote = null; S.source = null; S.running = false; S.phase = null;
+    S.remote = null; S.source = null;
     clearLaps();
+    setSession('idle');
     setMode(cfg.mode);
   }
   setLinkUI();
@@ -1255,7 +1299,7 @@ function setMode(mode) {
   document.querySelectorAll('[data-for]').forEach((el) => { el.hidden = el.dataset.for !== mode; });
   if (mode === 'mic') { stopCamera(); setStatus('Put the phone beside the lap counter, then press Start.'); }
   else setStatus('Turn on the camera and draw a box over each lane.');
-  if (S.source && S.source !== mode && S.source !== 'file') { clearLaps(); S.source = null; }
+  if (S.source && S.source !== mode && S.source !== 'file') { clearLaps(); S.source = null; if (S.state === 'stopped') setSession('idle'); }
   render();
 }
 $('mode-mic').addEventListener('click', () => setMode('mic'));
@@ -1305,7 +1349,7 @@ $('awake').addEventListener('change', () => { cfg.awake = $('awake').checked; st
 
 /* ---------- check a recording ---------- */
 async function analyse(arrayBuffer, label) {
-  if (S.running) stop();
+  if (!atRest()) return;
   setStatus('Reading ' + label + '…');
   const Ctx = window.AudioContext || window.webkitAudioContext;
   const ctx = audio.ctx || (audio.ctx = new Ctx());
@@ -1323,6 +1367,7 @@ async function analyse(arrayBuffer, label) {
     if (p.amend && lane.passes.length) lane.passes[lane.passes.length - 1] = p.t; else lane.passes.push(p.t);
   }
   recompute(S.lanes[0]);
+  setSession('reviewing');
   render();
   const n = S.lanes[0].laps.length;
   setStatus(`${label}: found ${S.lanes[0].passes.length} passes, ${n} ${n === 1 ? 'lap' : 'laps'}, in ${buf.duration.toFixed(1)} s of audio.`);
@@ -1350,9 +1395,10 @@ $('copy').addEventListener('click', async () => {
   catch (e) { setStatus(text); }
 });
 
+document.body.dataset.session = S.state;
 setMode(cfg.mode);
 showMeter(null);
-updateButtons();
+applySessionUI();
 </script>
 </body>
 </html>
