@@ -367,6 +367,7 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
 <script src="lanes.js"></script>
 <script src="cues.js"></script>
 <script src="session.js"></script>
+<script src="link.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -1089,7 +1090,7 @@ function applySessionUI() {
   $('reset').disabled = !atRest();
   $('mode-mic').disabled = $('mode-cam').disabled = st === 'arming';
   $('load-sample').disabled = $('file').disabled = !atRest();
-  $('link-show').disabled = !atRest() || !!link.role;
+  $('link-show').disabled = !atRest() || link.state !== 'idle';
   updateCamUI();
   if (timing && cfg.mode === 'cam' && cam.stream) $('cam-hint').textContent = 'Boxes are locked while timing. Press Stop to change them.';
 }
@@ -1108,7 +1109,9 @@ $('reset').addEventListener('click', () => {
    plays its own lap sounds, flash and countdown. Nothing else is sent. */
 const RELAYS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
 const MQTT_JS = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';
-const link = { role: null, client: null, code: null, lastHello: 0, lastState: 0, timer: 0, pub: 0 };
+// link.state follows LINK in link.js; setLink() is the only way to change it.
+// gen counts connection attempts, so one that opens after Cancel or Stop is closed at once.
+const link = { state: 'idle', role: null, client: null, code: null, gen: 0, lastHello: 0, lastState: 0, timer: 0, pub: 0 };
 // For testing on a computer only: ?relay=ws://localhost:PORT/... points at a local broker.
 function relayUrls() {
   const q = new URLSearchParams(location.search).get('relay');
@@ -1192,90 +1195,133 @@ function applyRemote(st) {
   link.lastState = Date.now();
 }
 
-function setLinkUI() {
-  const live = !!link.role;
-  $('link-idle').hidden = live; $('link-live').hidden = !live;
-  document.body.classList.toggle('showing', link.role === 'show');
-  const pill = $('link-pill');
-  pill.hidden = !live;
-  if (!live) return;
-  $('link-code-big').textContent = showCode(link.code);
-  const ok = link.client && link.client.connected;
-  let msg;
-  if (link.role === 'send') {
-    const seen = Date.now() - link.lastHello < 12000;
-    msg = !ok ? 'Reconnecting to the relay…' : seen ? 'A screen is showing these laps.' : 'Open Pit Wall on the other device, go to Second screen, and enter this code.';
-    pill.textContent = `Sending · ${showCode(link.code)}`; pill.classList.toggle('ok', ok && seen);
-  } else {
-    const fresh = Date.now() - link.lastState < 12000;
-    msg = !ok ? 'Reconnecting to the relay…' : fresh ? 'Showing laps from the timing device.' : 'Connected. Waiting for the timing device: press Send laps to another screen on it.';
-    pill.textContent = `Showing · ${showCode(link.code)}`; pill.classList.toggle('ok', ok && fresh);
-  }
-  $('link-status').textContent = msg;
+function setLink(to) {
+  if (link.state === to) return true;
+  if (!canLink(link.state, to)) { console.warn(`Second screen: ${link.state} → ${to} is not allowed`); return false; }
+  link.state = to;
+  setLinkUI();
+  return true;
 }
 
+function setLinkUI() {
+  const on = link.state !== 'idle';
+  $('link-idle').hidden = on; $('link-live').hidden = !on;
+  $('link-send').disabled = on;
+  $('link-show').disabled = on || !atRest();
+  document.body.classList.toggle('showing', on && link.role === 'show');
+  const pill = $('link-pill');
+  pill.hidden = !on;
+  if (!on) return;
+  const [msg, word] = LINK_TEXT[link.role][link.state];
+  $('link-code-big').textContent = showCode(link.code);
+  $('link-status').textContent = msg;
+  $('link-stop').textContent = link.state === 'connecting' ? 'Cancel' : 'Stop';
+  pill.textContent = `${word} · ${showCode(link.code)}`;
+  pill.classList.toggle('ok', link.state === 'live');
+  // On the screen showing laps, the status line at the top is the one in view: it follows the link.
+  if (link.role === 'show') setStatus(msg, link.state === 'live' ? 'live' : '');
+}
+
+/** Opens the one relay connection, as `role`. Returns the client, or null if it failed or was cancelled. */
+async function linkOpen(role, code) {
+  const gen = ++link.gen;
+  link.role = role; link.code = code;
+  setLink('connecting');
+  let c;
+  try { c = await relayConnect(); }
+  catch (e) {
+    if (gen === link.gen) { stopLink(); setStatus(e.message, 'error'); }
+    return null;
+  }
+  if (gen !== link.gen) { c.end(true); return null; }      // cancelled while connecting
+  link.client = c;
+  const dropped = () => { if (c === link.client && link.state !== 'connecting') setLink('reconnecting'); };
+  c.on('close', dropped);
+  c.on('offline', dropped);
+  setLink('waiting');
+  return c;
+}
+
+/** After a reconnect: live if the other device was heard from lately, otherwise waiting. */
+const linkBack = (heard) => setLink(Date.now() - heard < LINK_QUIET ? 'live' : 'waiting');
+
 async function startSending() {
-  if (link.role) return;
-  link.code = cfg.linkCode || newCode();
-  cfg.linkCode = link.code; store.save();
-  $('link-send').disabled = true; $('link-send').textContent = 'Connecting…';
-  try { link.client = await relayConnect(); }
-  catch (e) { setStatus(e.message, 'error'); return; }
-  finally { $('link-send').disabled = false; $('link-send').textContent = 'Send laps to another screen'; }
-  link.role = 'send';
-  link.client.subscribe(topic('hello'));
-  link.client.on('message', (tp) => { if (tp === topic('hello')) { link.lastHello = Date.now(); publishState(); setLinkUI(); } });
-  link.client.on('connect', () => { publishState(); setLinkUI(); });
-  link.client.on('offline', setLinkUI);
-  link.timer = setInterval(() => { publishState(); setLinkUI(); }, 4000);
+  if (link.state !== 'idle') return;
+  const code = cfg.linkCode || newCode();
+  cfg.linkCode = code; store.save();
+  const c = await linkOpen('send', code);
+  if (!c) return;
+  c.subscribe(topic('hello'));
+  c.on('message', (tp, buf) => {
+    if (c !== link.client || tp !== topic('hello')) return;
+    if (String(buf) === '0') { link.lastHello = 0; setLink('waiting'); return; }   // the screen stopped showing
+    link.lastHello = Date.now(); publishState(); setLink('live');
+  });
+  c.on('connect', () => { if (c !== link.client) return; publishState(); linkBack(link.lastHello); });
+  link.timer = setInterval(() => {
+    publishState();
+    if (link.state === 'live' && Date.now() - link.lastHello > LINK_QUIET) setLink('waiting');
+  }, 4000);
   publishState();
-  setLinkUI();
 }
 
 async function startShowing() {
-  if (link.role) return;
+  if (link.state !== 'idle') return;
   const code = $('link-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length !== 6) { setStatus('The code is 6 letters and numbers, like K7P-X2Q. It shows on the timing device.', 'error'); return; }
   if (!atRest()) { setStatus('Stop timing first, then show laps from another device.', 'error'); return; }
   try { ensureAudioCtx(); } catch (e) {}          // this tap unlocks the lap sounds
   if (cfg.mode === 'cam') stopCamera();
-  link.code = code; cfg.showCode = code; store.save();
-  $('link-show').disabled = true; $('link-show').textContent = 'Connecting…';
-  try { link.client = await relayConnect(); }
-  catch (e) { setStatus(e.message, 'error'); return; }
-  finally { $('link-show').disabled = false; $('link-show').textContent = 'Show laps from another device'; }
-  if (!atRest()) { link.client.end(true); link.client = null; return; }   // started timing while connecting
-  link.role = 'show';
+  cfg.showCode = code; store.save();
   clearLaps(); S.remote = null;
-  setSession('mirroring');
-  const hello = () => { if (link.client.connected) link.client.publish(topic('hello'), '1'); };
-  link.client.subscribe([topic('state'), topic('event')], hello);
-  link.client.on('connect', () => { link.client.subscribe([topic('state'), topic('event')]); hello(); setLinkUI(); });
-  link.client.on('offline', setLinkUI);
-  link.client.on('message', (tp, buf) => {
-    const txt = String(buf); if (!txt) return;
+  setSession('mirroring');                         // Start is hidden from here, so timing can't begin while connecting
+  $('second').open = true;
+  render();
+  const c = await linkOpen('show', code);
+  if (!c) return;
+  const hello = () => { if (c.connected) c.publish(topic('hello'), '1'); };
+  c.subscribe([topic('state'), topic('event')], hello);
+  c.on('connect', () => {
+    if (c !== link.client) return;
+    c.subscribe([topic('state'), topic('event')]); hello(); linkBack(link.lastState);
+  });
+  c.on('message', (tp, buf) => {
+    if (c !== link.client) return;
+    const txt = String(buf);
+    if (tp === topic('state') && !txt) { if (link.state === 'live') setLink('ended'); return; }   // the board was cleared: the timer stopped
     let d; try { d = JSON.parse(txt); } catch (e) { return; }
-    if (tp === topic('state')) { applyRemote(d); setLinkUI(); }
+    if (tp === topic('state')) { applyRemote(d); setLink('live'); }
     else if (tp === topic('event')) {
       if (d.type === 'countdown') runCountdown(() => {}, { mode: d.mode === 'lights' ? 'lights' : 'count', hold: Number(d.hold) || 0 });
       else if (d.type === 'cancel') cancelCountdown();
+      else if (d.type === 'bye') { cancelCountdown(); if (link.state === 'live') setLink('ended'); }
     }
   });
-  link.timer = setInterval(() => { hello(); setLinkUI(); }, 4000);
-  setStatus(`Showing laps from ${showCode(code)}.`);
-  $('second').open = true;
-  render();
-  setLinkUI();
+  link.timer = setInterval(() => {
+    hello();
+    if (link.state === 'live' && Date.now() - link.lastState > LINK_QUIET) setLink('waiting');
+  }, 4000);
 }
 
+/** Stop, or Cancel while connecting. Says bye so the other device knows at once. */
 function stopLink() {
-  const was = link.role;
-  clearInterval(link.timer);
-  if (link.client) {
-    if (was === 'send' && link.client.connected) link.client.publish(topic('state'), '', { retain: true });   // clear the shared board
-    link.client.end(false);
+  if (link.state === 'idle') return;
+  const was = link.role, c = link.client;
+  link.gen++;                                      // a connection still opening is closed when it arrives
+  clearInterval(link.timer); clearTimeout(link.pub);
+  link.client = null;
+  if (c) {
+    if (c.connected) {
+      if (was === 'send') {
+        c.publish(topic('event'), JSON.stringify({ type: 'bye' }));
+        c.publish(topic('state'), '', { retain: true });   // clear the shared board for screens that connect later
+      } else c.publish(topic('hello'), '0');
+    }
+    c.end(false);
   }
-  link.role = null; link.client = null;
+  link.lastHello = link.lastState = 0;
+  setLink('idle');
+  link.role = null;
   if (was === 'show') {
     cancelCountdown();
     S.remote = null; S.source = null;
