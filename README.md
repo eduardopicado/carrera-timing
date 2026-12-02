@@ -44,6 +44,18 @@ Time on one device and show the laps big on another: the iPhone over the track, 
 
 The timing device sends the whole board (lap times, running clocks, race state) whenever it changes, through a free public MQTT relay (HiveMQ's, with EMQX's as a fallback), retained so a screen that connects late catches up at once. Only lap data and the code are sent. Both devices need internet.
 
+Each device opens one connection at a time. The panel, and the pill at the top, say where the link is:
+
+| State | Means |
+|---|---|
+| Connecting | reaching the relay. **Cancel** stops it. |
+| Waiting | connected, the other device isn't there yet |
+| Live | laps are flowing (the pill turns green) |
+| Ended | on the screen: the timing device pressed Stop. Its last laps stay on the board, and it goes live again if the timer sends again. |
+| Reconnecting | the network dropped. It reconnects on its own. |
+
+**Stop** tells the other device at once: the screen shows Ended, and the timer goes back to waiting for a screen. If the other device simply disappears, it shows as gone after 12 s. The states and their allowed changes are in `link.js` (tested by `test/link.test.js`).
+
 ## Lap alerts
 
 So you can tell how a lap went without looking away from the track, each lap gets a sound and a full-screen flash:
@@ -85,6 +97,7 @@ Each box is a small state machine: empty, occupied (a car is going through), par
 - `lanes.js`: camera lane watcher
 - `cues.js`: lap sounds
 - `session.js`: the race session's states and allowed transitions (idle, arming, countdown, racing, stopped, reviewing, mirroring)
+- `link.js`: the second-screen link's states and allowed transitions (idle, connecting, waiting, live, ended, reconnecting)
 - `samples/13-laps.m4a`: the reference recording
 - `test/`: detector tests
 
@@ -103,4 +116,5 @@ node test/lanes.test.js
 node test/finder.test.js
 node test/trackfinder.test.js
 node test/session.test.js
+node test/link.test.js
 ```
