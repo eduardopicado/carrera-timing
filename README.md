@@ -103,7 +103,7 @@ Each box is a small state machine: empty, occupied (a car is going through), par
 
 ## Deploying
 
-`.github/workflows/pages.yml` runs the tests on every pull request. On every push to `main` it runs them again and publishes the app to GitHub Pages. One-time setup: in Settings › Pages, set **Source** to **GitHub Actions**.
+`.github/workflows/pages.yml` runs the tests on every pull request. On every push to `main` it runs them again and publishes the app to GitHub Pages: every `.html`, `.js` and `.png` file at the top level, the manifest and `samples/`. One-time setup: in Settings › Pages, set **Source** to **GitHub Actions**.
 
 ## Tests
 
@@ -117,4 +117,5 @@ node test/finder.test.js
 node test/trackfinder.test.js
 node test/session.test.js
 node test/link.test.js
+node test/site.test.js   # every file the pages load is in the deploy
 ```

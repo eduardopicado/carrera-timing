@@ -30,6 +30,8 @@ jobs:
           done
       - name: Camera lane watcher and lane finder
         run: node test/lanes.test.js && node test/finder.test.js && node test/trackfinder.test.js && node test/session.test.js && node test/link.test.js
+      - name: Every file the pages load is published
+        run: node test/site.test.js
 
   # Upload and deploy are separate jobs, as in GitHub's Pages starter
   # workflows. In one job, deploy-pages looked the artifact up less than a
@@ -48,7 +50,7 @@ jobs:
       - name: Collect the site files
         run: |
           mkdir _site
-          cp index.html wiring.html detector.js lanes.js cues.js session.js manifest.webmanifest icon-180.png icon-512.png _site/
+          cp *.html *.js manifest.webmanifest *.png _site/
           cp -r samples _site/
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5
