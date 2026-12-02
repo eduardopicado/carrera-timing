@@ -3,26 +3,59 @@
  * picture.
  *
  * Each frame it gets the colours of the pixels inside the box, as interleaved
- * R,G,B values. It keeps a slowly updated picture of the empty track and
- * scores each frame by how much the box differs from it. Colour matters: a red
- * car on grey track can have the same brightness as the track. Each channel is
+ * R,G,B values. It keeps a picture of what the box normally shows and scores
+ * each frame by how much the box differs from it. Colour matters: a red car on
+ * grey track can have the same brightness as the track. Each channel is
  * compared after subtracting its average over the box, so the camera's
- * auto-exposure or a passing shadow doesn't look like a car. A lap is the
- * moment the score first goes over `threshold`, then the lane is locked for
- * `minLap` seconds.
+ * auto-exposure or a passing shadow doesn't look like a car.
+ *
+ * It is an explicit state machine (`state`):
+ *
+ *   learning → empty     first frame: it becomes the empty-track picture
+ *   empty    → occupied  score ≥ trigger: LAP
+ *   occupied → empty     score < 0.6 × trigger: the car went through
+ *   occupied → parked    still there after 3 s
+ *   parked   → leaving   the picture changes
+ *   leaving  → empty     back to the empty track: the parked car drove off
+ *   leaving  → parked    back to the parked picture: something went past it, LAP
+ *   leaving  → parked    steady on a new picture for 1 s
+ *
+ * Each car is counted once per visit to the box: when it enters (empty →
+ * occupied), or, if it was already in the box when timing started
+ * (resetLaps), when it leaves. A car waiting on the grid with its nose in the
+ * box is counted as it drives off at GO, and a car that stops in its box during
+ * a race isn't counted again when it drives off. After each lap the lane is
+ * locked for `minLap` seconds.
+ *
+ * Something that stays more than 3 s (a car that stopped, or a change in the
+ * scene) is "parked": the watcher remembers the empty track and takes the
+ * current picture as its reference. When the picture changes again it waits
+ * to see what it settles to:
+ *   - the empty track: the parked car drove off.
+ *   - the parked picture again: a car went past whatever is parked there (a
+ *     light that came on, a camera that moved, the edge of the other lane's
+ *     car). That was a real pass, counted at the moment it started.
+ *   - a new picture, steady for 1 s: the car moved within the box, or the
+ *     light changed while it was parked. Park again on the new picture.
  */
+const LANE_STATES = {
+  learning: ['empty'],
+  empty: ['occupied'],
+  occupied: ['empty', 'parked'],
+  parked: ['leaving'],
+  leaving: ['empty', 'parked'],
+};
+
 class LaneWatcher {
   constructor(opts) {
     opts = opts || {};
     this.threshold = opts.threshold != null ? opts.threshold : 18; // mean colour difference, 0-255
     this.minLap = opts.minLap != null ? opts.minLap : 1.2;          // seconds
     this.learn = opts.learn != null ? opts.learn : 0.05;            // background update rate
+    this.park = opts.park != null ? opts.park : 3;                  // seconds in the box before it counts as parked
+    this.settle = opts.settle != null ? opts.settle : 1;            // seconds steady on a new picture to park again
     this.channels = opts.channels || 3;                             // values per pixel
-    this.bg = null;
-    this.present = false;
-    this.presentSince = 0;
-    this.lastLap = -Infinity;
-    this.score = 0;
+    this.reset();
   }
 
   setOptions(opts) {
@@ -32,14 +65,38 @@ class LaneWatcher {
 
   /** Start over, e.g. after the box moves. */
   reset() {
-    this.bg = null;
-    this.present = false;
-    this.lastLap = -Infinity;
+    this.state = 'learning';
+    this.since = 0;          // when the current state began
+    this.bg = null;          // reference picture: the empty track, or the parked picture
+    this.emptyBg = null;     // the empty track, kept while parked
+    this.steady = null;      // while leaving: the picture it may be settling on
+    this.steadySince = 0;
+    this.lastLap = -Infinity; // time of the last lap counted
+    this.owed = false;       // something was in the box when timing started: count it when it leaves
+    this.score = 0;          // difference from `bg` in the last frame
   }
 
-  /** Forget the last lap but keep the learned background. */
+  /**
+   * Timing starts: forget the last lap but keep the learned background. A car
+   * already in the box hasn't been counted yet, so it will be when it leaves.
+   */
   resetLaps() {
     this.lastLap = -Infinity;
+    this.owed = this.state === 'occupied' || this.parked;
+  }
+
+  /** True while something has been sitting in the box (parked or driving off). */
+  get parked() {
+    return this.state === 'parked' || this.state === 'leaving';
+  }
+
+  _go(to, t) {
+    if (LANE_STATES[this.state].indexOf(to) < 0) {
+      console.warn(`LaneWatcher: ${this.state} → ${to} is not allowed`);
+      return;
+    }
+    this.state = to;
+    this.since = t;
   }
 
   _means(a) {
@@ -50,46 +107,97 @@ class LaneWatcher {
     return m;
   }
 
+  /** Mean colour difference between two pictures, each with its channel averages removed. */
+  _diff(px, ref, mc) {
+    const n = px.length, c = this.channels, mr = this._means(ref);
+    let diff = 0;
+    for (let i = 0; i < n; i++) diff += Math.abs((px[i] - mc[i % c]) - (ref[i] - mr[i % c]));
+    return diff / n;
+  }
+
+  _learn(px, rate) {
+    const bg = this.bg;
+    for (let i = 0; i < px.length; i++) bg[i] += (px[i] - bg[i]) * rate;
+  }
+
+  /** Counts a lap at time `at` unless the lane is still locked. */
+  _lap(at) {
+    if (at - this.lastLap < this.minLap) return false;
+    this.lastLap = at;
+    return true;
+  }
+
+  /** The car that was in the box when timing started is leaving: count it now. */
+  _payOwed(at) {
+    if (!this.owed) return false;
+    this.owed = false;
+    return this._lap(at);
+  }
+
   /**
    * px: the pixels in the box (0-255), `channels` values per pixel, same size
-   * every frame. t: frame time in seconds. Returns true when this frame is a
-   * new lap.
+   * every frame. t: frame time in seconds. Returns true when this frame
+   * completes a lap; `lastLap` is the lap's time, which is earlier than `t`
+   * when a pass is only recognised once it is over (leaving → parked: a car
+   * went past something parked in the box).
    */
   process(px, t) {
-    const n = px.length, c = this.channels;
-    if (!this.bg || this.bg.length !== n) {
+    if (!this.bg || this.bg.length !== px.length) {
+      this.state = 'learning';
+      this.emptyBg = null; this.steady = null; this.owed = false;
       this.bg = Float32Array.from(px);
-      this.present = false;
+      this._go('empty', t);
       return false;
     }
-    const mc = this._means(px), mb = this._means(this.bg);
-    let diff = 0;
-    for (let i = 0; i < n; i++) diff += Math.abs((px[i] - mc[i % c]) - (this.bg[i] - mb[i % c]));
-    const score = diff / n;
+    const mc = this._means(px);
+    const score = this._diff(px, this.bg, mc);
     this.score = score;
+    const on = score >= this.threshold, off = score < this.threshold * 0.6;
 
-    let lap = false;
-    if (score >= this.threshold) {
-      if (!this.present) {
-        this.present = true;
-        this.presentSince = t;
-        if (t - this.lastLap >= this.minLap) {
-          this.lastLap = t;
-          lap = true;
+    switch (this.state) {
+      case 'empty':
+        if (on) { this._go('occupied', t); return this._lap(t); }
+        this._learn(px, this.learn);
+        return false;
+
+      case 'occupied':                     // the reference stays frozen on the empty track
+        if (off) { this._go('empty', t); return this._payOwed(t); }
+        if (t - this.since > this.park) {
+          this.emptyBg = this.bg;
+          this.bg = Float32Array.from(px);
+          this._go('parked', t);
         }
-      }
-    } else if (score < this.threshold * 0.6) {
-      this.present = false;  // hysteresis: must clearly leave before it can count again
-    }
+        return false;
 
-    // Learn the empty track. Freeze while something is in the box, unless it
-    // stays for more than 3 s (a parked car or a change in the scene).
-    const rate = !this.present ? this.learn : (t - this.presentSince > 3 ? 0.2 : 0);
-    if (rate > 0) {
-      const bg = this.bg;
-      for (let i = 0; i < n; i++) bg[i] += (px[i] - bg[i]) * rate;
+      case 'parked':
+        if (on) { this._go('leaving', t); return this._payOwed(t); }
+        this._learn(px, this.learn);
+        return false;
+
+      case 'leaving': {
+        const toEmpty = this._diff(px, this.emptyBg, mc);
+        if (toEmpty < this.threshold * 0.6 && toEmpty <= score) {
+          this.bg = this.emptyBg; this.emptyBg = null; this.steady = null;
+          this._go('empty', t);
+          return this._payOwed(t);         // the parked car drove off: counted already, unless owed
+        }
+        if (off) {                         // back to the parked picture: something went past it
+          this.steady = null; this.owed = false;
+          const at = this.since;
+          this._go('parked', t);
+          return this._lap(at);            // locked out if it was counted as it started (owed)
+        }
+        if (!this.steady || this._diff(px, this.steady, mc) >= this.threshold * 0.6) {
+          this.steady = Float32Array.from(px);
+          this.steadySince = t;
+        } else if (t - this.steadySince >= this.settle) {
+          this.bg = Float32Array.from(px); this.steady = null;
+          this._go('parked', t);
+        }
+        return false;
+      }
     }
-    return lap;
+    return false;
   }
 }
 
@@ -307,4 +415,10 @@ const TrackFinder = {
   },
 };
 
-if (typeof module !== 'undefined' && module.exports) { module.exports = LaneWatcher; module.exports.TrackFinder = TrackFinder; module.exports.LaneWatcher = LaneWatcher; module.exports.LaneFinder = LaneFinder; }
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = LaneWatcher;
+  module.exports.LaneWatcher = LaneWatcher;
+  module.exports.LANE_STATES = LANE_STATES;
+  module.exports.LaneFinder = LaneFinder;
+  module.exports.TrackFinder = TrackFinder;
+}
