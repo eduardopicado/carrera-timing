@@ -5,7 +5,7 @@ A lap timer for a Carrera GO!!! slot car track that runs in Safari on an iPhone 
 - **Mic · 1 car.** Put the phone beside the lap counter. Each time the car passes, the app hears it and records the lap.
 - **Camera · 2 cars.** Prop the phone above the start line looking down. Draw a box over each lane, and each car is timed in its own lane.
 
-It shows the running lap, last, best and average lap, and a lap list. The fastest lap is purple, a lane's own best is green, and a lap slower than the one before is yellow. Race mode (5–30 laps) shows the finishing order and total time. It can also call out lap times and keep the screen awake.
+It shows the running lap, last, best and average lap, and a lap list. The fastest lap is purple, a lane's own best is green, and a lap slower than the one before is yellow. Race mode (5–30 laps) shows the finishing order and total time. In camera mode a voice calls the race: a new lead, the last lap, who wins. It can also call out lap times, share the session as text, and keep the screen awake.
 
 ## Using it
 
@@ -69,6 +69,31 @@ So you can tell how a lap went without looking away from the track, each lap get
 
 Settings › Lap alerts sets each one to every lap, session best only, or off; **Try them** plays all three. The sounds are pure tones between 587 Hz and 1175 Hz, below the 2 kHz the mic detector listens to, so the phone doesn't time its own beeps (`test/cues.test.js` mixes them into the sample recording at full volume and checks the laps are unchanged). Not yet tried on a real iPhone: in mic mode iOS may play them more quietly while the microphone is in use. The flash doesn't depend on that.
 
+## Race callouts
+
+In camera mode a voice calls the moments that matter, so you hear the race without looking away from the track. Settings › Race callouts: **Key moments** (default), **Chatty** or **Off**.
+
+| Line | When | Level |
+|---|---|---|
+| "Lane 2 wins!", "Lane 1 second, 0.8 seconds back." | each lane finishes a race; "by a whisker" under 0.1 s | key |
+| "Jump start, Lane 1!" | a car crosses before GO | key |
+| "Lane 2 takes the lead!" | race: the other lane is now in front, from lap 2 on | key |
+| "Last lap! Lane 1 leads." | race: the leader starts its last lap | key |
+| "Lane 1 is off!" | no crossing for twice its usual lap (4 s at least) | key |
+| "Best lap, Lane 2, 2.31." | a new best lap of the session | key |
+| "Lane 2 is closing in!" | race: the chaser gets within 0.5 s at the line | chatty |
+| "Lane 1 is on a charge." | three laps in a row, each quicker | chatty |
+| "Five laps to go." | race of 10 laps or more | chatty |
+| "Lane 1 is going again." | a car that was off crosses the line | chatty |
+
+Who leads is who has crossed the line more times, or on equal crossings, who got there first: all a lap timer can know. With the start set to straight away, each lane's race time runs from its own first crossing, so the first lane home is only called the winner once the other can't beat its time.
+
+One line at a time: a more important line cuts in on a less important one, never the other way round. A callout takes the place of that lap's time when **Call out each lap time** is on. With a second screen showing the laps, the screen does the talking and the timing phone keeps quiet. Callouts are off in mic mode for now, because the phone could time its own voice as a lap. Which moments get a line, and the voice's turn-taking, are in `callouts.js` (tested by `test/callouts.test.js`).
+
+## Share session
+
+**Share** (next to Reset, and **Share session** on a second screen) sends the session as text through the share sheet, or copies it where there is no share sheet. The text says what it is (a Carrera GO!!! race timed with Pit Wall), when, the race length, how it was timed, the session best, and for each lane its place, total, best, average, slowest, every lap and any jump start. Paste it into the Claude app for race commentary or a look at your consistency, or send it to whoever you raced. The text is built by `share.js` (tested by `test/share.test.js`).
+
 ## How the mic detection works
 
 Measured on `samples/13-laps.m4a` (13 laps, about 2.5 s each), a pass sounds the same every lap. The motor swells for about 250 ms as the car approaches, and a cluster of clicks comes as it trips the counter. Then the level falls away sharply within about 100 ms. The clicks inside the cluster vary from lap to lap, so timing from the loudest click makes lap times jump by up to 0.2 s. The drop-off after the clicks lands at the same point every lap, so `detector.js` uses it as the timing mark:
@@ -98,6 +123,8 @@ Each box is a small state machine: empty, occupied (a car is going through), par
 - `cues.js`: lap sounds
 - `session.js`: the race session's states and allowed transitions (idle, arming, countdown, racing, stopped, reviewing, mirroring)
 - `link.js`: the second-screen link's states and allowed transitions (idle, connecting, waiting, live, ended, reconnecting)
+- `callouts.js`: race callouts: which moments get a line, and the voice's turn-taking
+- `share.js`: the session as text, for Share
 - `samples/13-laps.m4a`: the reference recording
 - `test/`: detector tests
 
@@ -117,5 +144,7 @@ node test/finder.test.js
 node test/trackfinder.test.js
 node test/session.test.js
 node test/link.test.js
+node test/callouts.test.js
+node test/share.test.js
 node test/site.test.js   # every file the pages load is in the deploy
 ```

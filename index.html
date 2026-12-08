@@ -310,7 +310,16 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
           <button class="btn" id="cue-test" type="button">Try them</button>
         </div>
       </div>
-      <label class="check"><input type="checkbox" id="speak"> <span>Call out each lap time<br><small class="hint">In mic mode the phone's own voice can be counted as a lap. Use with headphones or keep the volume low.</small></span></label>
+      <div class="field">
+        <label for="callouts">Race callouts</label>
+        <select id="callouts">
+          <option value="key">Key moments</option>
+          <option value="all">Chatty</option>
+          <option value="off">Off</option>
+        </select>
+        <p>A voice calls what matters: a new lead, the last lap, who wins and by how much, a car that's off, a session best, a jump start. Chatty adds closing in, a car on a charge, and five laps to go. Camera mode only for now: in mic mode the phone could time its own voice as a lap. With a second screen showing the laps, the screen does the talking.</p>
+      </div>
+      <label class="check"><input type="checkbox" id="speak"> <span>Call out each lap time<br><small class="hint">In mic mode the phone's own voice can be counted as a lap. Use with headphones or keep the volume low. A race callout takes the place of that lap's time.</small></span></label>
       <label class="check"><input type="checkbox" id="awake" checked> <span>Keep the screen on while timing</span></label>
     </div>
   </details>
@@ -332,7 +341,7 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
       <div class="link-live" id="link-live" hidden>
         <div class="code-big" id="link-code-big"></div>
         <p class="hint" id="link-status"></p>
-        <div class="row"><button class="btn" id="link-stop" type="button">Stop</button></div>
+        <div class="row"><button class="btn" id="link-stop" type="button">Stop</button><button class="btn" id="link-share" type="button" hidden disabled>Share session</button></div>
       </div>
     </div>
   </details>
@@ -360,6 +369,7 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
   <div class="in">
     <button class="go" id="go">Start</button>
     <button class="btn" id="reset">Reset</button>
+    <button class="btn" id="share" disabled>Share</button>
   </div>
 </div>
 
@@ -368,12 +378,14 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
 <script src="cues.js"></script>
 <script src="session.js"></script>
 <script src="link.js"></script>
+<script src="callouts.js"></script>
+<script src="share.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
 
 /* ---------- settings ---------- */
-const DEFAULTS = { startMode: 'count', mode: 'mic', rise: 12, camThr: 18, minLap: 1.2, race: 0, speak: false, awake: true, boxes: [null, null], cues: 'all', flashMode: 'all' };
+const DEFAULTS = { startMode: 'count', mode: 'mic', rise: 12, camThr: 18, minLap: 1.2, race: 0, speak: false, awake: true, boxes: [null, null], cues: 'all', flashMode: 'all', callouts: 'key' };
 const store = {
   load() { try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('pitwall') || '{}')); } catch (e) { return Object.assign({}, DEFAULTS); } },
   save() { try { localStorage.setItem('pitwall', JSON.stringify(cfg)); } catch (e) { /* private mode */ } },
@@ -498,6 +510,7 @@ function render() {
     </article>`;
   }
   board.innerHTML = html;
+  shareUI();
   tick();
   publishSoon();
 }
@@ -557,7 +570,9 @@ function lapAlert(lane, prevOverall) {
     } catch (e) { /* no audio */ }
   }
   if (cfg.flashMode === 'all' || (cfg.flashMode === 'best' && kind === 'best')) showLapFlash(lane, kind, lap, laps[laps.length - 2], prevOverall);
-  if (cfg.speak) setTimeout(() => say(lane, lap, kind), wait);
+  // A race callout takes the place of the plain lap time. Worked out now, from this board; said after the sound.
+  const line = calloutsOn() ? caller.lap(raceView(), lane.i) : null;
+  if (line || cfg.speak) setTimeout(() => { if (!(line && speakLine(line)) && cfg.speak) say(lane, lap, kind); }, wait);
 }
 
 let flashTimer = 0;
@@ -630,18 +645,52 @@ function jumpStart(lane) {
   el.hidden = true; void el.offsetWidth; el.hidden = false;
   clearTimeout(flashTimer); flashTimer = setTimeout(() => { el.hidden = true; }, 1200);
   tone(330, 0.35);
+  if (calloutsOn()) { const line = caller.jump(raceView(), lane.i); if (line) speakLine(line); }
 }
 
-/* ---------- voice ---------- */
-function say(lane, t, kind) {
-  try {
-    const words = (twoLanes() ? 'Lane ' + (lane.i + 1) + ', ' : '') + (kind === 'best' ? 'best lap, ' : '') + t.toFixed(2);
-    const u = new SpeechSynthesisUtterance(words);
-    u.rate = 1.15;
-    speechSynthesis.cancel();
+/* ---------- voice: lap times and race callouts (callouts.js) ---------- */
+const voice = new CalloutVoice({
+  speak(text, done) {
+    const u = new SpeechSynthesisUtterance(text);
+    u.rate = 1.15; u.onend = u.onerror = done;
     speechSynthesis.speak(u);
-  } catch (e) { /* no speech */ }
+  },
+  cancel() { speechSynthesis.cancel(); },
+});
+const caller = new RaceCaller(cfg.callouts);
+const speakLine = (line) => voice.say(line.text, line.rank, performance.now() / 1000, line.queue);
+function say(lane, t, kind) {
+  speakLine({ text: (twoLanes() ? 'Lane ' + (lane.i + 1) + ', ' : '') + (kind === 'best' ? 'best lap, ' : '') + t.toFixed(2), rank: 0 });
 }
+// Callouts speak in camera mode, and on a screen showing a camera-mode timer. In mic
+// mode the phone could time its own voice as a lap. While a screen that talks is
+// showing this device's laps, the screen does the talking and this device keeps quiet.
+function calloutsOn() {
+  if (cfg.callouts === 'off' || !window.speechSynthesis) return false;
+  if (S.source === 'cam') return !(link.role === 'send' && link.state === 'live' && link.screenSpeaks);
+  if (S.source === 'remote') return !!(S.remote && S.remote.source === 'cam');
+  return false;
+}
+// The board as callouts.js reads it.
+function raceView() {
+  const n = laneCount();
+  return { n, race: raceLaps(), now: now(), fromGo: S.remote ? !!S.remote.fromGo : S.goTime != null,
+    lanes: S.lanes.slice(0, n).map((l) => ({ passes: l.passes, laps: l.laps, finished: l.finishedAt != null, total: l.finishedAt != null ? laneTotal(l) : null })) };
+}
+// iOS only lets a page speak after it has spoken in a tap.
+function unlockSpeech() { try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) { /* no speech */ } }
+// A car that has stopped. Asked only while the voice is free, so a second car
+// stopping a moment later is called once the first line has been said. Time
+// counts from when timing (re)started: after Stop and Start in practice, the
+// last crossing before Stop is not a car that's off.
+let raceFrom = null;
+setInterval(() => {
+  if (S.phase !== 'race') { raceFrom = null; return; }
+  if (raceFrom == null) raceFrom = now();
+  if (!calloutsOn() || voice.busy(performance.now() / 1000)) return;
+  const line = caller.check(Object.assign(raceView(), { from: raceFrom }));
+  if (line) speakLine(line);
+}, 500);
 
 /* ---------- screen wake lock ---------- */
 let wakeLock = null;
@@ -1027,6 +1076,8 @@ async function start() {
   try {
     if (S.source !== cfg.mode || S.lanes.some((l) => l.finishedAt != null)) clearLaps();
     S.source = cfg.mode;
+    // Before waiting for the mic or camera: iOS only lets a page speak if it first spoke in the tap itself.
+    if (cfg.speak || (cfg.callouts !== 'off' && cfg.mode === 'cam')) unlockSpeech();
     if (cfg.mode === 'mic') {
       setStatus('Asking for the microphone…');
       await startMic();
@@ -1037,7 +1088,6 @@ async function start() {
       cam.watchers.forEach((w) => w.resetLaps());
       setStatus('Watching. Each car starts lap 1 when it first crosses its box.', 'live');
     }
-    if (cfg.speak) { try { speechSynthesis.speak(new SpeechSynthesisUtterance('')); } catch (e) {} }
     if (cfg.cues !== 'off') {
       try { if (navigator.audioSession) navigator.audioSession.type = cfg.mode === 'cam' ? 'playback' : 'auto'; } catch (e) {}
       try { ensureAudioCtx(); } catch (e) {}
@@ -1075,6 +1125,7 @@ function stop() {
 
 function clearLaps() {
   resetLanes();
+  caller.reset();
   S.goTime = null;
   if (audio.node && audio.node.port) audio.node.port.postMessage({ reset: true });
   if (audio.detector) audio.detector.reset();
@@ -1091,11 +1142,39 @@ function applySessionUI() {
   $('mode-mic').disabled = $('mode-cam').disabled = st === 'arming';
   $('load-sample').disabled = $('file').disabled = !atRest();
   $('link-show').disabled = !atRest() || link.state !== 'idle';
+  shareUI();
   updateCamUI();
   if (timing && cfg.mode === 'cam' && cam.stream) $('cam-hint').textContent = 'Boxes are locked while timing. Press Stop to change them.';
 }
 
 $('go').addEventListener('click', () => (S.state === 'countdown' || S.state === 'racing' ? stop() : start()));
+
+/* ---------- share session (share.js) ----------
+   The race as text, through the share sheet (to the Claude app, Messages, …)
+   or, where there is none, the clipboard. */
+function shareUI() {
+  const any = S.lanes.slice(0, laneCount()).some((l) => l.laps.length);
+  $('share').disabled = !any || TIMING.includes(S.state);      // not while timing: it sits next to Stop
+  $('link-share').disabled = !any;
+}
+function shareText() {
+  const n = laneCount(), src = S.remote ? S.remote.source : S.source;
+  const when = new Date().toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return sessionText({ when, n, race: raceLaps(), how: { cam: 'camera', mic: 'microphone', file: 'recording' }[src] || null,
+    fromGo: S.remote ? !!S.remote.fromGo : S.goTime != null,
+    lanes: S.lanes.slice(0, n).map((l) => ({ laps: l.laps, finished: l.finishedAt != null, total: l.finishedAt != null ? laneTotal(l) : null, jump: !!l.jump })) });
+}
+async function shareSession() {
+  const text = shareText();
+  if (navigator.share) {
+    try { await navigator.share({ text }); return; }
+    catch (e) { if (e && e.name === 'AbortError') return; }      // the share sheet was closed
+  }
+  try { await navigator.clipboard.writeText(text); setStatus('Session copied. Paste it into the Claude app, or anywhere else.'); }
+  catch (e) { setStatus("Couldn't share or copy on this browser.", 'error'); }
+}
+$('share').addEventListener('click', shareSession);
+$('link-share').addEventListener('click', shareSession);
 $('reset').addEventListener('click', () => {
   if (!atRest()) return;
   clearLaps(); S.source = null; setSession('idle'); render();
@@ -1111,7 +1190,7 @@ const RELAYS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/
 const MQTT_JS = 'https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js';
 // link.state follows LINK in link.js; setLink() is the only way to change it.
 // gen counts connection attempts, so one that opens after Cancel or Stop is closed at once.
-const link = { state: 'idle', role: null, client: null, code: null, gen: 0, lastHello: 0, lastState: 0, timer: 0, pub: 0 };
+const link = { state: 'idle', role: null, client: null, code: null, gen: 0, lastHello: 0, lastState: 0, timer: 0, pub: 0, screenSpeaks: false };
 // For testing on a computer only: ?relay=ws://localhost:PORT/... points at a local broker.
 function relayUrls() {
   const q = new URLSearchParams(location.search).get('relay');
@@ -1150,6 +1229,7 @@ function newCode() {
 function snapshot() {
   const n = laneCount(), t = now();
   return { v: 1, laneCount: n, race: cfg.race, running: S.running, phase: S.phase || null,
+    source: S.source, go: S.goTime != null,                                         // for the screen's callouts
     lanes: S.lanes.slice(0, n).map((l) => ({
       laps: l.laps.slice(), started: l.passes.length > 0, jump: !!l.jump,            // full precision: rounding can turn a near-tie into a tie
       total: l.finishedAt != null ? laneTotal(l) : null,
@@ -1172,8 +1252,10 @@ function applyRemote(st) {
   if (!st || !Array.isArray(st.lanes)) return;
   const fresh = !S.remote;
   const prevOverall = bestOverall();
+  if (st.lanes.some((ls, i) => S.lanes[i] && (ls.laps || []).length < S.lanes[i].laps.length)) caller.reset();   // a new race
   S.remote = { laneCount: st.laneCount === 2 ? 2 : 1, race: st.race || 0 };
   S.remote.running = !!st.running; S.remote.phase = st.phase || null;
+  S.remote.source = st.source || null; S.remote.fromGo = !!st.go;
   S.source = 'remote';
   const t = performance.now() / 1000, alerts = [];
   st.lanes.slice(0, 2).forEach((ls, i) => {
@@ -1216,6 +1298,7 @@ function setLinkUI() {
   $('link-code-big').textContent = showCode(link.code);
   $('link-status').textContent = msg;
   $('link-stop').textContent = link.state === 'connecting' ? 'Cancel' : 'Stop';
+  $('link-share').hidden = link.role !== 'show';
   pill.textContent = `${word} · ${showCode(link.code)}`;
   pill.classList.toggle('ok', link.state === 'live');
   // On the screen showing laps, the status line at the top is the one in view: it follows the link.
@@ -1255,6 +1338,7 @@ async function startSending() {
   c.on('message', (tp, buf) => {
     if (c !== link.client || tp !== topic('hello')) return;
     if (String(buf) === '0') { link.lastHello = 0; setLink('waiting'); return; }   // the screen stopped showing
+    link.screenSpeaks = String(buf) === '2';                                        // '2': the screen speaks the callouts
     link.lastHello = Date.now(); publishState(); setLink('live');
   });
   c.on('connect', () => { if (c !== link.client) return; publishState(); linkBack(link.lastHello); });
@@ -1270,7 +1354,8 @@ async function startShowing() {
   const code = $('link-code').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length !== 6) { setStatus('The code is 6 letters and numbers, like K7P-X2Q. It shows on the timing device.', 'error'); return; }
   if (!atRest()) { setStatus('Stop timing first, then show laps from another device.', 'error'); return; }
-  try { ensureAudioCtx(); } catch (e) {}          // this tap unlocks the lap sounds
+  try { ensureAudioCtx(); } catch (e) {}          // this tap unlocks the lap sounds…
+  if (cfg.speak || cfg.callouts !== 'off') unlockSpeech();   // …and the voice
   if (cfg.mode === 'cam') stopCamera();
   cfg.showCode = code; store.save();
   clearLaps(); S.remote = null;
@@ -1279,7 +1364,7 @@ async function startShowing() {
   render();
   const c = await linkOpen('show', code);
   if (!c) return;
-  const hello = () => { if (c.connected) c.publish(topic('hello'), '1'); };
+  const hello = () => { if (c.connected) c.publish(topic('hello'), cfg.callouts !== 'off' ? '2' : '1'); };   // '2': this screen speaks the callouts
   c.subscribe([topic('state'), topic('event')], hello);
   c.on('connect', () => {
     if (c !== link.client) return;
@@ -1319,7 +1404,7 @@ function stopLink() {
     }
     c.end(false);
   }
-  link.lastHello = link.lastState = 0;
+  link.lastHello = link.lastState = 0; link.screenSpeaks = false;
   setLink('idle');
   link.role = null;
   if (was === 'show') {
@@ -1390,6 +1475,8 @@ $('cue-test').addEventListener('click', () => {
     if (cfg.flashMode !== 'off') showLapFlash(demo, kind, lap, prev, best);
   }, k * 1100));
 });
+$('callouts').value = cfg.callouts;
+$('callouts').addEventListener('change', () => { cfg.callouts = caller.level = $('callouts').value; store.save(); if (cfg.callouts !== 'off') unlockSpeech(); });
 $('speak').checked = cfg.speak;
 $('speak').addEventListener('change', () => { cfg.speak = $('speak').checked; store.save(); });
 $('awake').checked = cfg.awake;
