@@ -148,3 +148,5 @@ node test/callouts.test.js
 node test/share.test.js
 node test/site.test.js   # every file the pages load is in the deploy
 ```
+
+CI runs each one through `bash test/run.sh test/<name>.test.js [args]`, which prints the test's name first and stops it after 90 s (`LIMIT=…` to change), printing where it was and on what machine (`test/watchdog.js`). A hang then fails in about a minute and a half and says where, instead of silently using up the job's 10 minutes.

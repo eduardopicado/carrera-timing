@@ -13,6 +13,9 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10   # the tests take about a minute; a stalled runner once hung this for 6 hours
+    # Each test runs through test/run.sh: its name first, and if it is still running after 90 s,
+    # where it was and on what machine, then it is stopped. Two deploys in December 2026 sat
+    # silent here for 10 minutes with nothing to say which test, or where.
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -24,14 +27,14 @@ jobs:
         run: |
           for sr in 48000 44100; do
             ffmpeg -loglevel error -i samples/13-laps.m4a -ac 1 -ar $sr -f f32le "$RUNNER_TEMP/laps-$sr.f32"
-            node test/detector.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
-            node test/blips.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
-            node test/cues.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
+            bash test/run.sh test/detector.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
+            bash test/run.sh test/blips.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
+            bash test/run.sh test/cues.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
           done
       - name: Camera lanes, session, second screen, callouts and share text
-        run: node test/lanes.test.js && node test/finder.test.js && node test/trackfinder.test.js && node test/session.test.js && node test/link.test.js && node test/callouts.test.js && node test/share.test.js
+        run: for t in lanes finder trackfinder session link callouts share; do bash test/run.sh test/$t.test.js; done
       - name: Every file the pages load is published
-        run: node test/site.test.js
+        run: bash test/run.sh test/site.test.js
 
   # Upload and deploy are separate jobs, as in GitHub's Pages starter
   # workflows. In one job, deploy-pages looked the artifact up less than a
