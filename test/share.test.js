@@ -40,6 +40,23 @@ const lane = (laps, o = {}) => Object.assign({ laps, finished: false, total: nul
   check(!/Session best:|Lane/.test(text), 'one car: no lane names and no session-best line (it is the car\'s best)');
 }
 
+// The layout and its track record.
+{
+  const base = { when: 'x', n: 2, race: 0, how: 'camera', lanes: [lane([2.5, 2.39]), lane([2.6])] };
+  const t = sessionText(Object.assign({}, base, { layout: { name: 'Figure 8', record: { t: 2.39, who: 'Lane 1', when: '18 Dec 2026' }, fresh: true } }));
+  console.log(t.split('\n').slice(0, 4).map((l) => '   | ' + l).join('\n'));
+  check(t.split('\n')[0] === 'Lap times from my Carrera GO!!! slot car practice session on the "Figure 8" layout, timed with Pit Wall.', 'says which layout');
+  check(t.includes('Track record on this layout: 2.39 s, Lane 1, 18 Dec 2026, set in this session.'), 'and its track record, set in this session');
+  const old = sessionText(Object.assign({}, base, { layout: { name: 'Oval', record: { t: 2.31, who: 'Car', when: '2 Dec 2026' }, fresh: false } }));
+  check(old.includes('Track record on this layout: 2.31 s, Car, 2 Dec 2026.'), 'an older record');
+  const none = sessionText(Object.assign({}, base, { layout: { name: 'Oval', record: null } }));
+  check(/"Oval" layout/.test(none) && !/Track record/.test(none), 'no record yet: no record line');
+  check(!/layout/.test(sessionText(base)), 'no layout given: as before');
+  const only = sessionText(Object.assign({}, base, { layout: { name: null, record: { t: 2.31, who: 'Car', when: '2 Dec 2026' }, fresh: false } }));
+  check(only.split('\n')[0] === 'Lap times from my Carrera GO!!! slot car practice session, timed with Pit Wall.' && only.includes('\nTrack record: 2.31 s, Car, 2 Dec 2026.'),
+    'only the one unnamed layout: no layout name, just "Track record"');
+}
+
 // Nothing to share yet; times.
 {
   const text = sessionText({ when: 'x', n: 1, race: 0, how: null, lanes: [lane([])] });

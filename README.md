@@ -80,6 +80,7 @@ In camera mode a voice calls the moments that matter, so you hear the race witho
 | "Lane 2 takes the lead!" | race: the other lane is now in front, from lap 2 on | key |
 | "Last lap! Lane 1 leads." | race: the leader starts its last lap | key |
 | "Lane 1 is off!" | no crossing for twice its usual lap (4 s at least) | key |
+| "New track record! Lane 1, 2.28." | a lap under the layout's track record | key |
 | "Best lap, Lane 2, 2.31." | a new best lap of the session | key |
 | "Lane 2 is closing in!" | race: the chaser gets within 0.5 s at the line | chatty |
 | "Lane 1 is on a charge." | three laps in a row, each quicker | chatty |
@@ -89,6 +90,17 @@ In camera mode a voice calls the moments that matter, so you hear the race witho
 Who leads is who has crossed the line more times, or on equal crossings, who got there first: all a lap timer can know. With the start set to straight away, each lane's race time runs from its own first crossing, so the first lane home is only called the winner once the other can't beat its time.
 
 One line at a time: a more important line cuts in on a less important one, never the other way round. A callout takes the place of that lap's time when **Call out each lap time** is on. With a second screen showing the laps, the screen does the talking and the timing phone keeps quiet. Callouts are off in mic mode for now, because the phone could time its own voice as a lap. Which moments get a line, and the voice's turn-taking, are in `callouts.js` (tested by `test/callouts.test.js`).
+
+## Track layouts
+
+A Carrera GO!!! set builds more than one track. Give each one a layout, and the app keeps the right setup for it:
+
+- **Add a layout** (Settings, at the top) starts from the setup you have, since the phone often stays where it was, and picks it. Give it a name there, like Oval or Figure 8.
+- **Layout**, above the board, switches between them. Each layout has its own camera boxes, mic and camera triggers and shortest lap, so set those up once per layout. Switching clears the board (it asks first when there are laps), because laps from one layout don't compare with another.
+- **Track record:** each layout keeps its fastest lap ever, with the lane and day, shown next to the picker. Only live timing sets it, by mic or camera, never a checked recording. A layout's first session sets it without fuss; after that, a lap under it gets "New track record!" and a **Track record** flash. **Clear record** starts it again (and clears the board, so its laps don't set it straight back).
+- A second screen shows the timing phone's layout and record, and Share names the layout and its record.
+
+Up to 6 layouts. The layout rules (switching, adding, deleting, records) are in `layouts.js` (tested by `test/layouts.test.js`).
 
 ## Share session
 
@@ -125,6 +137,7 @@ Each box is a small state machine: empty, occupied (a car is going through), par
 - `link.js`: the second-screen link's states and allowed transitions (idle, connecting, waiting, live, ended, reconnecting)
 - `callouts.js`: race callouts: which moments get a line, and the voice's turn-taking
 - `share.js`: the session as text, for Share
+- `layouts.js`: track layouts: each one's setup and track record
 - `samples/13-laps.m4a`: the reference recording
 - `test/`: detector tests
 
@@ -146,6 +159,7 @@ node test/session.test.js
 node test/link.test.js
 node test/callouts.test.js
 node test/share.test.js
+node test/layouts.test.js
 node test/site.test.js   # every file the pages load is in the deploy
 ```
 

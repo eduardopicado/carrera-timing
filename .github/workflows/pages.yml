@@ -32,7 +32,7 @@ jobs:
             bash test/run.sh test/cues.test.js "$RUNNER_TEMP/laps-$sr.f32" $sr
           done
       - name: Camera lanes, session, second screen, callouts and share text
-        run: for t in lanes finder trackfinder session link callouts share; do bash test/run.sh test/$t.test.js; done
+        run: for t in lanes finder trackfinder session link callouts share layouts; do bash test/run.sh test/$t.test.js; done
       - name: Every file the pages load is published
         run: bash test/run.sh test/site.test.js
 

@@ -201,6 +201,12 @@ select { background: var(--panel-2); border: 1px solid var(--line); border-radiu
 .lights { display: flex; gap: clamp(10px, 3vw, 28px); }
 .lights i { width: clamp(44px, 13vw, 120px); aspect-ratio: 1; border-radius: 50%; background: #2a2d31; border: 4px solid #111; box-shadow: inset 0 -6px 0 #0006; }
 .lights i.on { background: radial-gradient(circle at 40% 35%, #ff8a80, var(--kerb) 55%, #8e1a14); box-shadow: 0 0 28px var(--kerb); }
+.layout-bar { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; color: var(--muted); font-size: 14px; margin-top: -6px; }
+.layout-bar label { font: 700 13px/1 var(--display); letter-spacing: .08em; text-transform: uppercase; }
+.layout-bar select { padding: 6px 10px; font-weight: 600; color: var(--text); max-width: 100%; }
+.layout-shown { color: var(--text); font-weight: 600; }
+.layout-rec b { color: var(--t-best); font-variant-numeric: tabular-nums; }
+.text-in { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; flex: 1 1 10em; min-width: 0; }
 .link-pill { margin-left: auto; font: 700 13px/1 var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 6px 10px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); color: var(--muted); }
 .link-pill.ok { color: var(--t-pb); border-color: var(--t-pb); }
 .code-in { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 9px 12px; width: 8em; font: 700 22px/1 var(--display); letter-spacing: .14em; text-transform: uppercase; }
@@ -224,6 +230,13 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
       <button id="mode-cam" role="tab" data-mode="cam" aria-selected="false">Camera · 2 cars</button>
     </div>
   </header>
+
+  <div class="layout-bar" id="layout-bar">
+    <label for="layout">Layout</label>
+    <select id="layout"></select>
+    <span class="layout-shown" id="layout-shown" hidden></span>
+    <span class="layout-rec" id="layout-rec"></span>
+  </div>
 
   <div class="status" id="status" role="status"><span class="dot"></span><span id="status-text">Put the phone beside the lap counter, then press Start.</span></div>
 
@@ -256,6 +269,16 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
   <details id="settings">
     <summary>Settings</summary>
     <div class="settings-body">
+      <div class="field">
+        <label for="layout-name">Layout name</label>
+        <div class="row">
+          <input id="layout-name" class="text-in" maxlength="24" autocomplete="off" spellcheck="false">
+          <button class="btn" id="layout-add" type="button">Add a layout</button>
+          <button class="btn" id="layout-del" type="button">Delete</button>
+          <button class="btn" id="layout-clear" type="button">Clear record</button>
+        </div>
+        <p>Built another track with the same set? Add a layout for it, then pick it above the board before you race. Each layout keeps its own camera boxes, triggers and shortest lap, and its own track record: the fastest lap ever timed on it.</p>
+      </div>
       <div class="field">
         <span class="label">Race length</span>
         <select id="race">
@@ -380,6 +403,7 @@ body.showing { padding-bottom: env(safe-area-inset-bottom, 0px); }
 <script src="link.js"></script>
 <script src="callouts.js"></script>
 <script src="share.js"></script>
+<script src="layouts.js"></script>
 <script>
 'use strict';
 const $ = (id) => document.getElementById(id);
@@ -388,9 +412,9 @@ const $ = (id) => document.getElementById(id);
 const DEFAULTS = { startMode: 'count', mode: 'mic', rise: 12, camThr: 18, minLap: 1.2, race: 0, speak: false, awake: true, boxes: [null, null], cues: 'all', flashMode: 'all', callouts: 'key' };
 const store = {
   load() { try { return Object.assign({}, DEFAULTS, JSON.parse(localStorage.getItem('pitwall') || '{}')); } catch (e) { return Object.assign({}, DEFAULTS); } },
-  save() { try { localStorage.setItem('pitwall', JSON.stringify(cfg)); } catch (e) { /* private mode */ } },
+  save() { syncLayout(cfg); try { localStorage.setItem('pitwall', JSON.stringify(cfg)); } catch (e) { /* private mode */ } },
 };
-const cfg = store.load();
+const cfg = migrateLayouts(store.load());   // layouts.js: each layout's boxes, triggers and shortest lap are loaded into cfg
 
 /* ---------- race state ---------- */
 const S = {
@@ -415,6 +439,8 @@ function setSession(to) {
 const atRest = () => AT_REST.includes(S.state);
 const restState = () => (S.lanes.some((l) => l.passes.length) ? 'stopped' : 'idle');
 function newLane(i) { return { i, passes: [], laps: [], finishedAt: null, jump: false }; }
+// The layout's track record before the laps on the board; the record is worked out from it and them.
+let recordBase = activeLayout(cfg).record;
 // Race time runs from GO when there was a start signal, otherwise from the first crossing.
 const laneTotal = (lane) => (lane.remoteTotal != null ? lane.remoteTotal : lane.finishedAt - (S.goTime != null ? S.goTime : lane.passes[0]));
 function resetLanes() { S.lanes = [newLane(0), newLane(1)]; }
@@ -440,13 +466,15 @@ function onPass(i, t, amend) {
   if (S.phase === 'countdown') { if (!amend) jumpStart(lane); return; }
   if (lane.finishedAt != null && !amend) return;
   const prevOverall = bestOverall();
+  const recBefore = recordToBeat();
   const lapsBefore = lane.laps.length;
   if (amend && lane.passes.length) lane.passes[lane.passes.length - 1] = t;
   else lane.passes.push(t);
   recompute(lane);
+  updateRecord();
   render();
   flash(i);
-  if (!amend && lane.laps.length > lapsBefore) lapAlert(lane, prevOverall);
+  if (!amend && lane.laps.length > lapsBefore) lapAlert(lane, prevOverall, recBefore ? recBefore.t : null);
 }
 
 /* ---------- formatting ---------- */
@@ -556,10 +584,12 @@ function ensureAudioCtx() {
   return audio.ctx;
 }
 
-// Sound, flash and voice for a finished lap. prevOverall: session best before it.
-function lapAlert(lane, prevOverall) {
+// Sound, flash and voice for a finished lap. prevOverall: session best before it;
+// rec: the layout's track record before it (null if none).
+function lapAlert(lane, prevOverall, rec) {
   const laps = lane.laps, lap = laps[laps.length - 1];
-  const kind = lapKind(laps, prevOverall);
+  const record = rec != null && lap < rec;
+  const kind = record ? 'best' : lapKind(laps, prevOverall);
   let wait = 0;
   if (cfg.cues === 'all' || (cfg.cues === 'best' && kind === 'best')) {
     try {
@@ -569,19 +599,20 @@ function lapAlert(lane, prevOverall) {
       wait = (end - ctx.currentTime) * 1000 + 60;
     } catch (e) { /* no audio */ }
   }
-  if (cfg.flashMode === 'all' || (cfg.flashMode === 'best' && kind === 'best')) showLapFlash(lane, kind, lap, laps[laps.length - 2], prevOverall);
+  if (cfg.flashMode === 'all' || (cfg.flashMode === 'best' && kind === 'best')) showLapFlash(lane, kind, lap, laps[laps.length - 2], prevOverall, record ? rec : null);
   // A race callout takes the place of the plain lap time. Worked out now, from this board; said after the sound.
-  const line = calloutsOn() ? caller.lap(raceView(), lane.i) : null;
+  const line = calloutsOn() ? caller.lap(Object.assign(raceView(), { record: rec }), lane.i) : null;
   if (line || cfg.speak) setTimeout(() => { if (!(line && speakLine(line)) && cfg.speak) say(lane, lap, kind); }, wait);
 }
 
 let flashTimer = 0;
-function showLapFlash(lane, kind, lap, prev, prevOverall) {
+function showLapFlash(lane, kind, lap, prev, prevOverall, oldRecord) {
   const el = $('lap-flash');
   const who = twoLanes() ? 'Lane ' + (lane.i + 1) + ' · ' : '';
-  const label = { best: 'Session best', faster: 'Faster', slower: 'Slower', first: 'Lap 1' }[kind];
+  const label = oldRecord != null ? 'Track record' : { best: 'Session best', faster: 'Faster', slower: 'Slower', first: 'Lap 1' }[kind];
   let note = '';
-  if (kind === 'best' && isFinite(prevOverall)) note = (prevOverall - lap).toFixed(2) + ' under the old best';
+  if (oldRecord != null) note = (oldRecord - lap).toFixed(2) + ' under the old record';
+  else if (kind === 'best' && isFinite(prevOverall)) note = (prevOverall - lap).toFixed(2) + ' under the old best';
   else if (prev != null) note = Math.abs(lap - prev).toFixed(2) + (lap < prev ? ' quicker' : ' slower') + ' than the lap before';
   $('flash-label').textContent = who + label;
   $('flash-time').textContent = fmt(lap);
@@ -1126,6 +1157,7 @@ function stop() {
 function clearLaps() {
   resetLanes();
   caller.reset();
+  recordBase = activeLayout(cfg).record;
   S.goTime = null;
   if (audio.node && audio.node.port) audio.node.port.postMessage({ reset: true });
   if (audio.detector) audio.detector.reset();
@@ -1142,6 +1174,7 @@ function applySessionUI() {
   $('mode-mic').disabled = $('mode-cam').disabled = st === 'arming';
   $('load-sample').disabled = $('file').disabled = !atRest();
   $('link-show').disabled = !atRest() || link.state !== 'idle';
+  layoutUI();
   shareUI();
   updateCamUI();
   if (timing && cfg.mode === 'cam' && cam.stream) $('cam-hint').textContent = 'Boxes are locked while timing. Press Stop to change them.';
@@ -1160,8 +1193,11 @@ function shareUI() {
 function shareText() {
   const n = laneCount(), src = S.remote ? S.remote.source : S.source;
   const when = new Date().toLocaleString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const lay = S.remote ? S.remote.layout : S.source === 'file' ? null : activeLayout(cfg), r = lay && lay.record;
   return sessionText({ when, n, race: raceLaps(), how: { cam: 'camera', mic: 'microphone', file: 'recording' }[src] || null,
     fromGo: S.remote ? !!S.remote.fromGo : S.goTime != null,
+    layout: lay ? { name: (S.remote ? lay.named : layoutNamed()) ? lay.name : null, record: r ? { t: r.t, who: recordWho(r), when: recordDay(r, true) } : null,
+      fresh: S.remote ? !!lay.fresh : !!r && r !== recordBase } : null,
     lanes: S.lanes.slice(0, n).map((l) => ({ laps: l.laps, finished: l.finishedAt != null, total: l.finishedAt != null ? laneTotal(l) : null, jump: !!l.jump })) });
 }
 async function shareSession() {
@@ -1230,6 +1266,8 @@ function snapshot() {
   const n = laneCount(), t = now();
   return { v: 1, laneCount: n, race: cfg.race, running: S.running, phase: S.phase || null,
     source: S.source, go: S.goTime != null,                                         // for the screen's callouts
+    layout: S.source === 'file' ? null : { name: activeLayout(cfg).name, named: layoutNamed(), record: activeLayout(cfg).record,
+      old: recordBase != null, fresh: !!activeLayout(cfg).record && activeLayout(cfg).record !== recordBase },
     lanes: S.lanes.slice(0, n).map((l) => ({
       laps: l.laps.slice(), started: l.passes.length > 0, jump: !!l.jump,            // full precision: rounding can turn a near-tie into a tie
       total: l.finishedAt != null ? laneTotal(l) : null,
@@ -1252,10 +1290,13 @@ function applyRemote(st) {
   if (!st || !Array.isArray(st.lanes)) return;
   const fresh = !S.remote;
   const prevOverall = bestOverall();
+  const pl = S.remote && S.remote.layout, prevRec = pl && pl.old && pl.record ? pl.record.t : null;   // the record before these laps, as on the timing device
   if (st.lanes.some((ls, i) => S.lanes[i] && (ls.laps || []).length < S.lanes[i].laps.length)) caller.reset();   // a new race
   S.remote = { laneCount: st.laneCount === 2 ? 2 : 1, race: st.race || 0 };
   S.remote.running = !!st.running; S.remote.phase = st.phase || null;
   S.remote.source = st.source || null; S.remote.fromGo = !!st.go;
+  S.remote.layout = st.layout && typeof st.layout.name === 'string' ? { name: st.layout.name.slice(0, 40), named: st.layout.named !== false, record: st.layout.record && isFinite(st.layout.record.t) ? st.layout.record : null,
+    old: !!st.layout.old, fresh: !!st.layout.fresh } : null;
   S.source = 'remote';
   const t = performance.now() / 1000, alerts = [];
   st.lanes.slice(0, 2).forEach((ls, i) => {
@@ -1270,9 +1311,10 @@ function applyRemote(st) {
     lane.finishedAt = ls.total != null ? last : null;
     lane.jump = !!ls.jump;
     if (!fresh && lane.jump && !wasJump) { lane.jump = false; alerts.push(() => jumpStart(lane)); }
-    if (!fresh && lane.laps.length > before) alerts.push(() => { flash(i); lapAlert(lane, prevOverall); });
+    if (!fresh && lane.laps.length > before) alerts.push(() => { flash(i); lapAlert(lane, prevOverall, prevRec); });
   });
   render();
+  layoutUI();
   alerts.forEach((f) => f());
   link.lastState = Date.now();
 }
@@ -1449,10 +1491,11 @@ $('swap-lanes').addEventListener('click', swapLanes);
 $('cam-done').addEventListener('click', () => { if (cam.finding) stopFinding('Stopped finding lanes.'); else if (cam.drawing != null) setDrawing(cam.drawing); });
 
 /* ---------- settings ---------- */
+const ranges = [];                // redraws each slider from cfg, after a layout is loaded
 function bindRange(id, key, outFmt, after) {
   const el = $(id), out = $(id + '-out');
-  el.value = cfg[key];
-  out.textContent = outFmt(cfg[key]);
+  const show = () => { el.value = cfg[key]; out.textContent = outFmt(cfg[key]); };
+  ranges.push(show); show();
   el.addEventListener('input', () => { cfg[key] = Number(el.value); out.textContent = outFmt(cfg[key]); store.save(); after && after(); });
 }
 bindRange('rise', 'rise', (v) => v + ' dB', () => { pushMicOptions(); showMeter(null); });
@@ -1481,6 +1524,89 @@ $('speak').checked = cfg.speak;
 $('speak').addEventListener('change', () => { cfg.speak = $('speak').checked; store.save(); });
 $('awake').checked = cfg.awake;
 $('awake').addEventListener('change', () => { cfg.awake = $('awake').checked; store.save(); keepAwake(S.running && cfg.awake); });
+
+/* ---------- track layouts (layouts.js) ----------
+   Each layout keeps its own camera boxes, triggers, shortest lap and track
+   record. The board belongs to the layout it was timed on, so switching clears it. */
+const recordWho = (r) => (r.two ? 'Lane ' + (r.lane + 1) : 'Car');
+const recordDay = (r, year) => (r.at ? new Date(r.at).toLocaleDateString(undefined, year ? { day: 'numeric', month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' }) : '');
+// The record a lap has to beat to be called a track record: only one set before this board's laps,
+// so a layout's first session calls best laps, not a "record" on every lap that improves.
+const recordToBeat = () => (recordBase ? activeLayout(cfg).record : null);
+// Worth naming in shared text: not while there's only the one layout, never renamed.
+const layoutNamed = () => cfg.layouts.length > 1 || activeLayout(cfg).name !== 'Layout 1';
+// Live timing only (never a recording): the record from the one before these laps, and these laps.
+function updateRecord() {
+  if (S.source !== 'mic' && S.source !== 'cam') return;
+  const lay = activeLayout(cfg), n = laneCount(), prev = lay.record;
+  const r = recordFrom(recordBase, S.lanes.slice(0, n), n === 2, new Date().toISOString());
+  if ((prev ? prev.t + ':' + prev.lane : '') === (r ? r.t + ':' + r.lane : '')) return;
+  lay.record = r; store.save(); layoutUI();
+}
+function layoutUI() {
+  const showing = S.state === 'mirroring', sel = $('layout'), lay = showing ? S.remote && S.remote.layout : activeLayout(cfg);
+  sel.replaceChildren(...cfg.layouts.map((l) => { const o = document.createElement('option'); o.value = l.id; o.textContent = l.name; return o; }));
+  sel.value = cfg.layout;
+  sel.hidden = showing; sel.disabled = !atRest();
+  $('layout-shown').hidden = !showing;
+  $('layout-shown').textContent = showing ? (lay ? lay.name : '–') : '';
+  const r = lay && lay.record, rec = $('layout-rec');
+  rec.textContent = '';
+  if (r) { rec.append('Record '); const b = document.createElement('b'); b.textContent = fmt(r.t); rec.append(b, ' · ' + recordWho(r) + (r.at ? ' · ' + recordDay(r) : '')); }
+  else if (lay) rec.textContent = 'No record yet';
+  const mine = activeLayout(cfg);
+  if (document.activeElement !== $('layout-name')) $('layout-name').value = mine.name;
+  $('layout-name').disabled = showing;
+  $('layout-add').disabled = !atRest() || cfg.layouts.length >= MAX_LAYOUTS;
+  $('layout-del').disabled = !atRest() || cfg.layouts.length < 2;
+  $('layout-clear').disabled = !atRest() || !mine.record;
+}
+// Asks before clearing laps that are on the board.
+const okToClear = (what) => !S.lanes.some((l) => l.laps.length) || confirm(what + ' clears the laps on the board. Share them first if you want to keep them.');
+// After the layout's settings are in cfg: the controls, the detectors and the board follow.
+function layoutLoaded(msg) {
+  if (cam.finding) stopFinding();
+  if (cam.drawing != null) setDrawing(cam.drawing);
+  ranges.forEach((show) => show());
+  pushMicOptions(); showMeter(null); applyCamOptions();
+  cam.watchers.forEach((w) => w.reset());
+  clearLaps(); S.source = null;
+  if (S.state !== 'idle') setSession('idle');
+  updateCamUI(); render(); layoutUI();
+  if (msg) setStatus(msg);
+}
+function switchLayout(id) {
+  if (!atRest() || id === cfg.layout || !okToClear('Switching layout')) { layoutUI(); return; }
+  const l = useLayout(cfg, id);
+  store.save();
+  layoutLoaded(`Layout: ${l.name}. Its ${cfg.mode === 'cam' ? 'camera boxes' : 'mic trigger'} and shortest lap are loaded.`);
+}
+$('layout').addEventListener('change', () => switchLayout($('layout').value));
+$('layout-name').addEventListener('change', () => { renameLayout(cfg, cfg.layout, $('layout-name').value); store.save(); layoutUI(); publishSoon(); });
+$('layout-add').addEventListener('click', () => {
+  if (!atRest() || !okToClear('Adding a layout')) return;
+  const l = addLayout(cfg);
+  if (!l) return;
+  store.save();
+  layoutLoaded(`Added ${l.name}, starting from the setup you had. Name it here, and redraw the boxes if the phone moved.`);
+  $('settings').open = true; $('layout-name').focus(); $('layout-name').select();
+});
+$('layout-del').addEventListener('click', () => {
+  const l = activeLayout(cfg);
+  if (!atRest() || cfg.layouts.length < 2 || !confirm(`Delete the layout "${l.name}", with its setup and track record?`)) return;
+  removeLayout(cfg, l.id); store.save();
+  layoutLoaded(`Deleted ${l.name}. Layout: ${activeLayout(cfg).name}.`);
+});
+$('layout-clear').addEventListener('click', () => {
+  const l = activeLayout(cfg);
+  if (!atRest() || !l.record) return;
+  const laps = S.lanes.some((x) => x.laps.length);
+  if (!confirm(`Clear the track record for "${l.name}" (${fmt(l.record.t)})?` + (laps ? ' The laps on the board are cleared too, so they don\'t set it again.' : ''))) return;
+  l.record = null; store.save();
+  clearLaps(); S.source = null; if (S.state !== 'idle') setSession('idle');
+  render(); layoutUI();
+  setStatus(`Cleared the track record for ${l.name}.`);
+});
 
 /* ---------- check a recording ---------- */
 async function analyse(arrayBuffer, label) {
