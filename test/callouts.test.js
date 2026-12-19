@@ -113,6 +113,21 @@ const near = (a, b, e = 1e-9) => Math.abs(a - b) <= e;
   check(bests.length === 3 && new Set(bests.map((x) => x.text.replace(/[\d.]+/g, ''))).size === 3, `the best-lap wording changes from one to the next (${bests.map((x) => x.text).join(' | ')})`);
 }
 
+// --- track records ---
+{
+  const lanes = [{ passes: [0, 2.5, 4.95], laps: [2.5, 2.45], finished: false, total: null }, { passes: [0.1, 2.7], laps: [2.6], finished: false, total: null }];
+  const c = new RaceCaller('key');
+  const rec = c.lap({ n: 2, race: 0, now: 4.95, lanes, record: 2.47 }, 0);
+  check(rec && rec.type === 'record' && /track record/i.test(rec.text) && /Lane 1/.test(rec.text) && rec.text.includes('2.45'), `faster than the layout's record: "${rec && rec.text}"`);
+  const best = new RaceCaller('key').lap({ n: 2, race: 0, now: 4.95, lanes, record: 2.40 }, 0);
+  check(best && best.type === 'best', 'a session best that misses the record is just a best lap');
+  const none = new RaceCaller('key').lap({ n: 2, race: 0, now: 4.95, lanes, record: null }, 0);
+  check(none && none.type === 'best', 'no record yet (a new layout): a best lap, as before');
+  const one = new RaceCaller('key').lap({ n: 1, race: 0, now: 4.95, lanes: [lanes[0]], record: 2.5 }, 0);
+  check(one && /^(New track record! |Track record! )2\.45\.$/.test(one.text), `one car: "${one && one.text}"`);
+  check(!new RaceCaller('off').lap({ n: 2, race: 0, now: 4.95, lanes, record: 2.47 }, 0), 'off: not said');
+}
+
 // --- a car stops ---
 {
   const s = sim({ race: 0, level: 'key' });

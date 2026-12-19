@@ -9,6 +9,7 @@
  *   3     lastLap    race: the leader starts its last lap. Once per race.
  *   3     off        a car hasn't crossed for twice its usual lap (at least 4 s). Once per stop.
  *                      Both at once: "Both cars are off!"
+ *   2     record     a lap faster than the layout's track record (board.record), with the time
  *   2     best       a new best lap of the session, with the time
  *   2     closing    chatty, race, two lanes: the chaser gets within 0.5 s at the line
  *   1     charge     chatty: three laps in a row each quicker than the one before
@@ -32,13 +33,14 @@
  * A board, as RaceCaller reads it:
  *   { n: 1 | 2, race: laps (0 = practice), now: seconds, fromGo: totals share GO as zero,
  *     from: when timing last (re)started (check only),
+ *     record: the layout's track record before this lap, s | null,
  *     lanes: [{ passes: [s, …], laps: [s, …], finished: bool, total: s | null }] }
  */
-const CALLOUT_RANK = { finish: 5, jump: 4, lead: 3, lastLap: 3, off: 3, best: 2, closing: 2, charge: 1, toGo: 1, back: 1 };
+const CALLOUT_RANK = { finish: 5, jump: 4, lead: 3, lastLap: 3, off: 3, record: 2, best: 2, closing: 2, charge: 1, toGo: 1, back: 1 };
 const CALLOUT_LEVELS = {
   off: [],
-  key: ['finish', 'jump', 'lead', 'lastLap', 'off', 'best'],
-  all: ['finish', 'jump', 'lead', 'lastLap', 'off', 'best', 'closing', 'charge', 'toGo', 'back'],
+  key: ['finish', 'jump', 'lead', 'lastLap', 'off', 'record', 'best'],
+  all: ['finish', 'jump', 'lead', 'lastLap', 'off', 'record', 'best', 'closing', 'charge', 'toGo', 'back'],
 };
 const CLOSE_GAP = 0.5;      // closing in: within this many seconds at the line…
 const OFF_MIN = 4;          // a car is off after max(2 × its median lap, this) without crossing
@@ -59,6 +61,7 @@ const CALLOUT_WORDS = {
   lastLapLead: { two: ['Last lap, and {l} takes the lead!', 'Last lap! {L} goes ahead!'] },
   off: { two: ['{L} is off!', '{L} has stopped!', 'Car off in {l}!'], one: ['The car is off!', 'The car has stopped!'] },
   offBoth: { two: ['Both cars are off!', 'Both cars have stopped!'] },
+  record: { two: ['New track record! {L}, {time}.', 'Track record for {l}! {time}.'], one: ['New track record! {time}.', 'Track record! {time}.'] },
   best: { two: ['Best lap, {l}, {time}.', '{L}, session best, {time}.', 'Fastest yet, {l}, {time}.'], one: ['Best lap, {time}.', 'Session best, {time}.', 'Fastest yet, {time}.'] },
   closing: { two: ['{L} is closing in!', '{L} is right behind!'] },
   charge: { two: ['{L} is on a charge.', '{L} keeps getting quicker.'], one: ['On a charge.', 'Quicker every lap.'] },
@@ -136,7 +139,9 @@ class RaceCaller {
 
     let prevBest = Infinity;
     L.slice(0, board.n).forEach((x, k) => x.laps.forEach((t, q) => { if (!(k === i && q === n - 1)) prevBest = Math.min(prevBest, t); }));
-    if (isFinite(prevBest) && last < prevBest) lines.push(this._line(board, 'best', null, i, { time: spokenTime(last) }));
+    // A track record is a session best too; it's said instead.
+    if (board.record != null && last < board.record) lines.push(this._line(board, 'record', null, i, { time: spokenTime(last) }));
+    else if (isFinite(prevBest) && last < prevBest) lines.push(this._line(board, 'best', null, i, { time: spokenTime(last) }));
 
     if (board.race > 0) {
       const now = raceLeader(board);

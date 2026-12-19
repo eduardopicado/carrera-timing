@@ -6,6 +6,8 @@
  * A board, as sessionText reads it:
  *   { when: 'Sat 6 Dec 2026, 15:42', n: 1 | 2, race: laps (0 = practice),
  *     how: 'camera' | 'microphone' | 'recording' | null, fromGo: totals run from GO,
+ *     layout: { name: null while there's only the one unnamed layout,
+ *               record: { t, who, when } | null, fresh: set in this session } | null,
  *     lanes: [{ laps: [s, …], finished: bool, total: s | null, jump: bool }] }
  */
 function shareTime(s) {
@@ -20,7 +22,8 @@ function sessionText(board) {
   const two = board.n === 2, lanes = board.lanes.slice(0, board.n);
   const name = (i) => (two ? 'Lane ' + (i + 1) : 'Car');
   const finishers = lanes.map((l, i) => i).filter((i) => lanes[i].finished).sort((a, b) => lanes[a].total - lanes[b].total);
-  const out = ['Lap times from my Carrera GO!!! slot car ' + (board.race ? 'race' : 'practice session') + ', timed with Pit Wall.'];
+  const lay = board.layout;
+  const out = ['Lap times from my Carrera GO!!! slot car ' + (board.race ? 'race' : 'practice session') + (lay && lay.name ? ' on the "' + lay.name + '" layout' : '') + ', timed with Pit Wall.'];
   const about = [board.when, board.race ? board.race + '-lap race' : 'practice', two ? 'two lanes' : 'one car'];
   if (board.how) about.push(board.how === 'recording' ? 'timed from a recording' : 'timed by ' + board.how);
   out.push(about.filter(Boolean).join(' · '));
@@ -28,6 +31,10 @@ function sessionText(board) {
   let best = null;
   lanes.forEach((l, i) => l.laps.forEach((t, k) => { if (!best || t < best.t) best = { t, i, k }; }));
   if (two && best) out.push('Session best: ' + shareSecs(best.t) + ', ' + name(best.i) + ', lap ' + (best.k + 1) + '.');
+  if (lay && lay.record) {
+    const r = lay.record;
+    out.push((lay.name ? 'Track record on this layout: ' : 'Track record: ') + shareSecs(r.t) + [r.who, r.when].filter(Boolean).map((x) => ', ' + x).join('') + (lay.fresh ? ', set in this session.' : '.'));
+  }
 
   lanes.forEach((l, i) => {
     out.push('');
